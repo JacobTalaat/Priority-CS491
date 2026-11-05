@@ -47,6 +47,9 @@ final class AuthModel: ObservableObject {
 
     // One in-flight refresh shared by every caller; never two racing writes.
     private var refreshTask: Task<Result<AuthSession, AuthFailure>, Never>?
+    // Runs at the very start of sign-out, while the access token still works,
+    // so the last thing the session does is forget this device's push token.
+    var signingOutHook: (() async -> Void)?
     // A delete that failed during sign-out; retried on the next launch.
     private static let pendingDeleteKey = "priority.pendingSignOutDelete"
     private var pendingDelete: Bool
@@ -164,6 +167,7 @@ final class AuthModel: ObservableObject {
     }
 
     func signOut() async {
+        await signingOutHook?()
         if let session = tokenStore.readSession() {
             await authClient?.revoke(session)
         }

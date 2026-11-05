@@ -4,6 +4,7 @@ import SwiftUI
 // Colors match the website's theme tokens in src/app/globals.css.
 struct ContentView: View {
     @ObservedObject var model: AuthModel
+    @ObservedObject var notifications: NotificationsModel
 
     private let background = Color(red: 8 / 255, green: 9 / 255, blue: 10 / 255)
     private let secondary = Color(red: 155 / 255, green: 161 / 255, blue: 163 / 255)
@@ -38,6 +39,24 @@ struct ContentView: View {
                     .font(.body)
                     .foregroundStyle(secondary)
                     .multilineTextAlignment(.center)
+
+                if notifications.status == .denied {
+                    VStack(spacing: 8) {
+                        Text("Notifications are off. Turn them on in Settings to get reminders.")
+                            .font(.footnote)
+                            .foregroundStyle(secondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                            }
+                        } label: {
+                            Text("Open Settings")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 32)
 
@@ -62,5 +81,5 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView(model: AuthModel())
+    ContentView(model: AuthModel(), notifications: NotificationsModel(authModel: AuthModel(), apiClient: nil))
 }
