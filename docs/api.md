@@ -2607,8 +2607,6 @@ curl -i -X DELETE http://localhost:3000/api/devices \
 }
 ```
 
-`400` — the body is not JSON, or the token did not validate:
-
 ```json
 {
   "error": "Device token must be a hex string of 32 to 400 characters."
@@ -2620,6 +2618,68 @@ curl -i -X DELETE http://localhost:3000/api/devices \
 ```json
 {
   "error": "Unauthorized"
+}
+```
+
+### `POST /api/devices/test`
+
+Sends one fixed Apple push test message ({ "title": "Priority", "body": "Notifications are on.", "url": "/today" }) to the caller's most recently updated registered device and reports the counts, each 0 or 1. `removed` counts the device token deleted because Apple answered 410, or 400 with a reason that says the token or topic is gone; everything else that does not reach the device is counted under `failed`. The limit of three calls per user per 10 minutes is shared with `POST /api/push/test` and counted per server instance (in memory), so it resets on deploy/restart; `Retry-After` carries the seconds remaining.
+
+The server must have Apple push configured for this route to work: it needs the `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY` and `APNS_BUNDLE_ID` environment variables (see `.env.example`). Without them it always answers `503`, and nothing about web push changes.
+
+- **Method**: `POST`
+- **Path**: `/api/devices/test`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i -X POST http://localhost:3000/api/devices/test \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the push went out; `sent` is 1 when Apple accepted the delivery, `failed` is 1 when it did not but the registration can still succeed later, and `removed` is 1 when the token was deleted:
+
+```json
+{
+  "sent": 1,
+  "failed": 0,
+  "removed": 0
+}
+```
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`404` — the caller has no registered device yet:
+
+```json
+{
+  "error": "No registered iPhone. Open the app and allow notifications first."
+}
+```
+
+`429` — more than three test sends in 10 minutes (with `POST /api/push/test` against the shared limit); `Retry-After` carries the seconds remaining:
+
+```json
+{
+  "error": "Too many test notifications. Try again later."
+}
+```
+
+`503` — Apple push is not configured on this server:
+
+```json
+{
+  "error": "Apple push is not set up on this server."
 }
 ```
 
