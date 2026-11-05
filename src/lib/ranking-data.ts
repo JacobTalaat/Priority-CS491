@@ -5,8 +5,12 @@ import { calculateCourseGrade } from "@/lib/grade-engine";
 import { BOUNDARY_TOLERANCE, letterBoundary, type LetterBoundary } from "@/lib/letter-boundary";
 import { nyDayOf } from "@/lib/ny-day";
 import { rankOpenWork, type OpenWorkItem, type RankedItem } from "@/lib/ranking";
+import { savedPlanHours } from "@/lib/plan-cache";
 
-// Hours are not stored yet; PR-124 makes a plan's total the hours.
+// A saved plan's total is the work estimate for its assignment. The plan can
+// be stale — its inputs changed and no new AI call has been made — but it is
+// still the best estimate available, so it keeps counting until a new plan
+// replaces it.
 
 const openWorkCourseSelect = {
   id: true,
@@ -43,6 +47,8 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
   // done until undone — even without a grade from Canvas; a skip only hides
   // the item for the New York day it was skipped on.
   const states = await prisma.itemState.findMany({ where: { userId } });
+  // One more whole-state query, never one per item.
+  const hoursByAssignmentId = await savedPlanHours(userId);
   const nyToday = nyDayOf(now);
   const doneIds = new Set<string>();
   const skippedTodayIds = new Set<string>();
@@ -93,7 +99,7 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
         title: assignment.title,
         dueAt: assignment.hasDueDate && assignment.dueAt ? assignment.dueAt : null,
         share: shares.get(assignment.id) ?? null,
-        hours: null,
+        hours: hoursByAssignmentId.get(assignment.id) ?? null,
         graded,
       });
     }

@@ -7,8 +7,8 @@ export type OpenWorkItem = {
   title: string;
   dueAt: Date | null;
   share: number | null;
-  // Hours are not stored yet: PR-124 makes a plan's total the hours, and the
-  // score already divides by them.
+  // The saved AI plan's total, in hours. A stale plan still counts: it is the
+  // best estimate until a new plan is made, and the score divides by it.
   hours: number | null;
   graded: boolean;
 };

@@ -45,6 +45,7 @@ model User {
   syncAttempts      SyncAttempt[]
   syncFailures      SyncFailure[]
   nightlyDeliveries NightlyDelivery[]
+  assignmentPlans   AssignmentPlan[]
 }
 
 model Course {
@@ -134,6 +135,7 @@ model Assignment {
   gradePostedEvents GradePostedEvent[]
   states          ItemState[]
   events          ItemEvent[]
+  plans           AssignmentPlan[]
 
   @@unique([courseId, canvasId])
   @@index([courseId, dueAt])
@@ -372,4 +374,25 @@ model NightlyDelivery {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, day])
+}
+
+// One saved AI plan per student per assignment, keyed by the student the same
+// way ItemState is, so two students never share a plan. inputHash carries the
+// exact inputs the plan was made from: a row matching today's inputs is a
+// cache hit, and a stale row still counts as the best hours estimate until a
+// new plan replaces it.
+model AssignmentPlan {
+  userId         String
+  assignmentId   String
+  steps          Json // [{title, minutes}]
+  totalMinutes   Int
+  hoursAvailable Float?
+  inputHash      String // sha256 of the inputs the plan was made from
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, assignmentId])
 }

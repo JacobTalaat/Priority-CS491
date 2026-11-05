@@ -9,6 +9,7 @@ const {
   mockSendToUser,
   mockCourseFindMany,
   mockItemStateFindMany,
+  mockSavedPlansFindMany,
 } = vi.hoisted(() => ({
   mockUserFindMany: vi.fn(),
   mockDeliveryCreate: vi.fn(),
@@ -18,6 +19,7 @@ const {
   mockSendToUser: vi.fn(),
   mockCourseFindMany: vi.fn(),
   mockItemStateFindMany: vi.fn(),
+  mockSavedPlansFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -30,6 +32,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     course: { findMany: mockCourseFindMany },
     itemState: { findMany: mockItemStateFindMany },
+    assignmentPlan: { findMany: mockSavedPlansFindMany },
   },
 }));
 

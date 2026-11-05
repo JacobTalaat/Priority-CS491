@@ -1802,7 +1802,9 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
 
 ### `POST /api/assignments/[assignmentId]/plan`
 
-Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. Nothing about the plan is saved; ask again any time. The due date in the prompt is rendered in `America/New_York` campus time.
+Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. The due date in the prompt is rendered in `America/New_York` campus time.
+
+One AI call per assignment: the plan is saved per student per assignment, together with a hash of the exact inputs it was made from (title, description, due date, points, and the requested `hoursAvailable`). A request whose hash matches the saved plan is answered from the cache with `cached: true` and never reaches the AI. A request whose hash does not match — the student asks for a different hours budget, or the assignment's Canvas data changed — makes a new AI call whose plan replaces the saved one, and answers `cached: false`. Two requests that arrive at the same moment for a planless assignment serialize: exactly one calls the AI, the other waits and finds the saved plan. The plan's `totalMinutes` is the `hours` the `GET /api/today` ranking divides each item's grade share by.
 
 - **Method**: `POST`
 - **Path**: `/api/assignments/[assignmentId]/plan`
@@ -1822,7 +1824,7 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 
 **Response**
 
-`200` — the plan, with `totalMinutes` equal to the sum of the step minutes:
+`200` — the plan, with `totalMinutes` equal to the sum of the step minutes and `cached` telling whether it came from the saved plan or a fresh AI call:
 
 ```json
 {
@@ -1831,7 +1833,8 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
     { "title": "Draft the two-page outline", "minutes": 45 },
     { "title": "Review the sources and submit", "minutes": 20 }
   ],
-  "totalMinutes": 80
+  "totalMinutes": 80,
+  "cached": false
 }
 ```
 
@@ -1880,6 +1883,63 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 ```json
 {
   "error": "Priority couldn't turn this assignment into steps right now. Try again in a little while."
+}
+```
+
+### `GET /api/assignments/[assignmentId]/plan`
+
+Returns the student's saved plan for one of their current-course assignments: the plan of the last `POST` that succeeded, including the tonight hours it was made for. This route never calls the AI. Ownership rules are identical to the `POST`: the assignment must belong to a current course of this student.
+
+- **Method**: `GET`
+- **Path**: `/api/assignments/[assignmentId]/plan`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i http://localhost:3000/api/assignments/assignment-id/plan \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the saved plan, always `cached: true`:
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief and pick a topic", "minutes": 15 },
+    { "title": "Draft the two-page outline", "minutes": 45 },
+    { "title": "Review the sources and submit", "minutes": 20 }
+  ],
+  "totalMinutes": 80,
+  "hoursAvailable": 2.5,
+  "cached": true
+}
+```
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`404` — the assignment does not belong to a current course of this student:
+
+```json
+{
+  "error": "Assignment not found."
+}
+```
+
+`404` — the assignment is theirs, but no `POST` has ever succeeded for it:
+
+```json
+{
+  "error": "No plan yet."
 }
 ```
 
@@ -2298,7 +2358,7 @@ Field meanings:
 - `dueDay` — the item's due calendar day, `YYYY-MM-DD` in America/New_York, `null` for undated work. Overdue work keeps its real day here even though it ranks within today.
 - `overdue` — true when the due time has passed.
 - `share` — the item's share of the final grade in percent, `null` when the course's grading setup does not put it in the math yet.
-- `hours` — the stored work estimate, `null` when nothing has stored one.
+- `hours` — the work estimate from the student's saved plan's total (see `POST /api/assignments/[assignmentId]/plan`), `null` when no plan has been made. A stale plan — its inputs changed and no new plan has replaced it — still counts: it is the best estimate available.
 - `estimated` — `false` when `hours` is `null`; the plan fills such an item in as 1 hour, the same default the ranking's score divides by.
 - `score` — `share` divided by the hours used (`null` hours count as 1), or `null` when `share` is unknown.
 - `reason` — one one-line summary of why the item ranks where it does: when it is due, how much of the grade it carries, how long it takes, and any letter-cutoff risk.
@@ -2319,7 +2379,7 @@ Field meanings:
 
 Without `?hours`, every item is returned and `hoursFilter` is `null`.
 
-Until work estimates are stored (a later plan ticket), every item is unestimated, so each one counts as 1 hour and `?hours=N` returns the first `N` ranked items unchanged.
+The `hours` each item carries come from its saved plan's `totalMinutes` (see `POST /api/assignments/[assignmentId]/plan`), so items that have been planned are billed their real estimate both here and in the ranking; items without a plan count as 1 hour and `?hours=N` returns the first `N` ranked items unchanged.
 
 `400` — the `hours` query is not a number between 0.5 and 12, or given more than once:
 

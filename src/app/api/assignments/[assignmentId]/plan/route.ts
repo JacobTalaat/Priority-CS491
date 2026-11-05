@@ -1,14 +1,25 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
-import { PLAN_MAX_HOURS, PLAN_MIN_HOURS, planAssignment } from "@/lib/plan-steps";
+import { PLAN_MAX_HOURS, PLAN_MIN_HOURS } from "@/lib/plan-steps";
+import { getOrCreatePlan, getSavedPlan } from "@/lib/plan-cache";
 import { prisma } from "@/lib/prisma";
+import type { PlanInput } from "@/lib/plan-steps";
 
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ assignmentId: string }> };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+async function loadAssignment(userId: string, assignmentId: string) {
+  return prisma.assignment.findFirst({
+    where: { id: assignmentId, course: { userId, isCurrent: true } },
+    select: {
+      title: true,
+      description: true,
+      dueAt: true,
+      hasDueDate: true,
+      pointsPossible: true,
+    },
+  });
 }
 
 export async function POST(request: Request, context: RouteContext) {
@@ -51,37 +62,55 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   const { assignmentId } = await context.params;
-  const assignment = await prisma.assignment.findFirst({
-    where: { id: assignmentId, course: { userId: user.id, isCurrent: true } },
-    select: {
-      title: true,
-      description: true,
-      dueAt: true,
-      hasDueDate: true,
-      pointsPossible: true,
-    },
-  });
+  const assignment = await loadAssignment(user.id, assignmentId);
   if (!assignment) {
     return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
   }
 
-  const result = await planAssignment(
-    {
-      title: assignment.title,
-      description: assignment.description,
-      dueAt: assignment.dueAt,
-      hasDueDate: assignment.hasDueDate,
-      pointsPossible: assignment.pointsPossible,
-      hoursAvailable,
-    },
-    user.id
-  );
+  const input: PlanInput = {
+    title: assignment.title,
+    description: assignment.description,
+    dueAt: assignment.dueAt,
+    hasDueDate: assignment.hasDueDate,
+    pointsPossible: assignment.pointsPossible,
+    hoursAvailable,
+  };
+  const result = await getOrCreatePlan(user.id, assignmentId, input);
   if (!result.ok) {
     // A used-up monthly budget is an app state (503); every other AI failure is upstream (502).
     return NextResponse.json({ error: result.error }, { status: result.capReached ? 503 : 502 });
   }
   return NextResponse.json({
     steps: result.steps,
-    totalMinutes: result.steps.reduce((sum, step) => sum + step.minutes, 0),
+    totalMinutes: result.totalMinutes,
+    cached: result.cached,
   });
+}
+
+export async function GET(request: Request, context: RouteContext) {
+  const user = await getUserFromRequest(request);
+  if (!user) {
+    return unauthorized();
+  }
+
+  const { assignmentId } = await context.params;
+  const assignment = await loadAssignment(user.id, assignmentId);
+  if (!assignment) {
+    return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
+  }
+
+  const saved = await getSavedPlan(user.id, assignmentId);
+  if (!saved) {
+    return NextResponse.json({ error: "No plan yet." }, { status: 404 });
+  }
+  return NextResponse.json({
+    steps: saved.steps,
+    totalMinutes: saved.totalMinutes,
+    hoursAvailable: saved.hoursAvailable,
+    cached: true,
+  });
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
