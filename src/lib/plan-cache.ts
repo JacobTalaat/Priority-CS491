@@ -1,14 +1,21 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { env } from "@/lib/env";
 import {
+  PLAN_MAX_STEPS,
+  PLAN_MAX_STEP_MINUTES,
+  PLAN_MAX_TITLE_CHARS,
+  PLAN_MIN_STEPS,
+  PLAN_MIN_STEP_MINUTES,
   planAssignment,
   type PlanInput,
   type PlanStep,
   type PlanResult,
 } from "@/lib/plan-steps";
+
+// Bump to stamp a prompt or parsing change into the hash, so saved plans made
+// by an older version stop counting instead of being served.
+const PLAN_CACHE_VERSION = 1;
 
 export type PlanStepList = PlanStep[];
 
@@ -21,33 +28,40 @@ export type CachedPlanResult =
 export type SavedPlan = {
   steps: PlanStepList;
   totalMinutes: number;
-  hoursAvailable: number | null;
 };
 
-// sha256 over one canonical JSON blob of every input the AI plan was made
-// from. Any field changing — including hoursAvailable switching between null
-// and a number — must change this value, or a changed assignment could be
-// served a plan someone got for the old inputs.
+export type SavedPlanHours = {
+  totalMinutes: number;
+  inputHash: string;
+};
+
+// sha256 over one canonical JSON blob of the cache version plus every input
+// the AI plan was made from. Tonight's hours are deliberately absent: the
+// plan is the full assignment estimate, so changing the hours budget must
+// never throw away a paid-for plan. Any field changing — or a prompt bump —
+// changes this value, and a row whose hash no longer matches is ignored.
 export function planInputHash(input: PlanInput): string {
   const canonical = JSON.stringify({
+    version: PLAN_CACHE_VERSION,
     title: input.title,
     description: input.description,
     dueAt: input.dueAt === null ? null : input.dueAt.toISOString(),
     hasDueDate: input.hasDueDate,
     pointsPossible: input.pointsPossible,
-    hoursAvailable: input.hoursAvailable,
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
 
 // The stored steps blob was written by this module, but the database is still
-// not trusted for shape: a blob that does not parse back into steps reads as
-// "no saved plan" so the caller re-plans instead of serving junk.
-export function parseSavedSteps(value: unknown): PlanStepList | null {
-  if (!Array.isArray(value)) {
+// not trusted for shape: a blob that breaks the same bounds parsePlanSteps
+// enforces, or a totalMinutes that disagrees with the steps, reads as "no
+// saved plan" so the caller re-plans and ranking ignores the estimate.
+export function parseSavedSteps(value: unknown, expectedTotalMinutes?: number): PlanStepList | null {
+  if (!Array.isArray(value) || value.length < PLAN_MIN_STEPS || value.length > PLAN_MAX_STEPS) {
     return null;
   }
   const steps: PlanStepList = [];
+  let totalMinutes = 0;
   for (const entry of value) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       return null;
@@ -58,77 +72,109 @@ export function parseSavedSteps(value: unknown): PlanStepList | null {
     if (typeof title !== "string" || typeof minutes !== "number" || !Number.isInteger(minutes)) {
       return null;
     }
-    steps.push({ title, minutes });
+    const trimmed = title.trim();
+    if (trimmed === "" || trimmed.length > PLAN_MAX_TITLE_CHARS) {
+      return null;
+    }
+    if (minutes < PLAN_MIN_STEP_MINUTES || minutes > PLAN_MAX_STEP_MINUTES) {
+      return null;
+    }
+    totalMinutes += minutes;
+    steps.push({ title: trimmed, minutes });
+  }
+  if (expectedTotalMinutes !== undefined && totalMinutes !== expectedTotalMinutes) {
+    return null;
   }
   return steps;
 }
 
-// Enough margin over the AI timeout for the spend bookkeeping and the write
-// that follow the provider call inside the same transaction, so the AI call is
-// never the part that outlives the transaction.
-const AI_TIMEOUT_MARGIN_MS = 30_000;
-
-async function transactionOptions(): Promise<{ timeout: number }> {
-  return { timeout: env.aiTimeoutMs + AI_TIMEOUT_MARGIN_MS };
-}
+// One AI call per in-process event loop: a double-click or two parallel
+// requests from the same server share the in-flight plan keyed by student,
+// assignment and the exact inputs. Cross-instance duplicates are rare and
+// accepted — the last write wins, and both students get their own valid plan.
+const inflightPlans = new Map<string, Promise<CachedPlanResult>>();
 
 export async function getOrCreatePlan(
   userId: string,
   assignmentId: string,
   input: PlanInput,
 ): Promise<CachedPlanResult> {
+  const key = `${userId}:${assignmentId}:${planInputHash(input)}`;
+  const shared = inflightPlans.get(key);
+  if (shared) {
+    return shared;
+  }
+  const promise = buildPlan(userId, assignmentId, input);
+  inflightPlans.set(key, promise);
+  // Both settlers are handled, so a buildPlan rejection (say, the cache read
+  // throwing) releases the key without a rejected stray promise lingering:
+  // `.finally` would fan the rejection out into one nobody awaits.
+  const release = (): void => {
+    if (inflightPlans.get(key) === promise) {
+      inflightPlans.delete(key);
+    }
+  };
+  promise.then(release, release);
+  return promise;
+}
+
+// The plan cache read, the AI call and the write are three separate plain
+// queries: no transaction or lock is ever held across the provider call, so
+// ten concurrent plans cannot starve the database pool.
+async function buildPlan(
+  userId: string,
+  assignmentId: string,
+  input: PlanInput,
+): Promise<CachedPlanResult> {
   const inputHash = planInputHash(input);
-  return prisma.$transaction(
-    async (tx) => {
-      // A transaction-scoped advisory lock serialises concurrent requests for
-      // this student's assignment: exactly one of them calls the AI and the
-      // second finds the saved row after re-checking the cache below.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${assignmentId}`}))`;
 
-      const existing = await tx.assignmentPlan.findUnique({
-        where: { userId_assignmentId: { userId, assignmentId } },
-      });
-      if (existing) {
-        const steps = parseSavedSteps(existing.steps);
-        if (steps !== null && existing.inputHash === inputHash) {
-          return { ok: true, steps, totalMinutes: existing.totalMinutes, cached: true };
-        }
-      }
+  const existing = await prisma.assignmentPlan.findUnique({
+    where: { userId_assignmentId: { userId, assignmentId } },
+  });
+  if (existing) {
+    const steps = parseSavedSteps(existing.steps, existing.totalMinutes);
+    if (steps !== null && existing.inputHash === inputHash) {
+      return { ok: true, steps, totalMinutes: existing.totalMinutes, cached: true };
+    }
+  }
 
-      const result: PlanResult = await planAssignment(input, userId);
-      if (!result.ok) {
-        // Nothing is written on failure, so a previously saved plan for this
-        // assignment keeps its row and keeps feeding the ranking hours.
-        return result;
-      }
-
-      const totalMinutes = result.steps.reduce((sum, step) => sum + step.minutes, 0);
-      const row = {
-        steps: result.steps as Prisma.InputJsonValue,
-        totalMinutes,
-        hoursAvailable: input.hoursAvailable,
-        inputHash,
-      };
-      if (existing) {
-        await tx.assignmentPlan.update({ where: { userId_assignmentId: { userId, assignmentId } }, data: row });
-      } else {
-        await tx.assignmentPlan.create({ data: { userId, assignmentId, ...row } });
-      }
-      return { ok: true, steps: result.steps, totalMinutes, cached: false };
-    },
-    await transactionOptions(),
+  // hoursAvailable is forced null: the plan is a full assignment estimate;
+  // tonight's budget is sliced off the answer downstream.
+  const result: PlanResult = await planAssignment(
+    { ...input, hoursAvailable: null },
+    userId,
   );
+  if (!result.ok) {
+    // Nothing is written on failure, so a previously saved plan for this
+    // assignment keeps its row and keeps feeding the ranking hours.
+    return result;
+  }
+
+  const totalMinutes = result.steps.reduce((sum, step) => sum + step.minutes, 0);
+  try {
+    await prisma.assignmentPlan.upsert({
+      where: { userId_assignmentId: { userId, assignmentId } },
+      create: { userId, assignmentId, steps: result.steps, totalMinutes, inputHash },
+      update: { steps: result.steps, totalMinutes, inputHash },
+    });
+  } catch {
+    // A paid-for answer is never thrown away because the save failed.
+    console.error("plan-cache: could not save a plan");
+  }
+  return { ok: true, steps: result.steps, totalMinutes, cached: false };
 }
 
 // The total the plan predicts is the hours the ranking divides each item's
-// share by. One query for all of the student's plans; items without a plan
-// stay absent from the map.
-export async function savedPlanHours(userId: string): Promise<Map<string, number>> {
+// share by. One query for all of the student's plans; a row is only a valid
+// estimate while its hash still matches the assignment, which the loader
+// checks against its own input hash. Items without a matching plan stay
+// absent or untrusted in the map.
+export async function savedPlanHours(userId: string): Promise<Map<string, SavedPlanHours>> {
   const rows = await prisma.assignmentPlan.findMany({
     where: { userId },
-    select: { assignmentId: true, totalMinutes: true },
+    select: { assignmentId: true, totalMinutes: true, inputHash: true },
   });
-  return new Map(rows.map((row) => [row.assignmentId, row.totalMinutes / 60]));
+  return new Map(rows.map((row) => [row.assignmentId, { totalMinutes: row.totalMinutes, inputHash: row.inputHash }]));
 }
 
 export async function getSavedPlan(userId: string, assignmentId: string): Promise<SavedPlan | null> {
@@ -138,9 +184,9 @@ export async function getSavedPlan(userId: string, assignmentId: string): Promis
   if (row === null) {
     return null;
   }
-  const steps = parseSavedSteps(row.steps);
+  const steps = parseSavedSteps(row.steps, row.totalMinutes);
   if (steps === null) {
     return null;
   }
-  return { steps, totalMinutes: row.totalMinutes, hoursAvailable: row.hoursAvailable };
+  return { steps, totalMinutes: row.totalMinutes };
 }

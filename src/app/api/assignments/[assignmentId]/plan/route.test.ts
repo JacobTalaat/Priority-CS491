@@ -5,23 +5,19 @@ const {
   mockUserFindUnique,
   mockAssignmentFindFirst,
   mockPlanAssignment,
-  mockExecuteRaw,
   mockPlanFindUnique,
-  mockPlanCreate,
-  mockPlanUpdate,
+  mockPlanUpsert,
 } = vi.hoisted(() => ({
   mockVerifyAccessToken: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockAssignmentFindFirst: vi.fn(),
   mockPlanAssignment: vi.fn(),
-  mockExecuteRaw: vi.fn(),
   mockPlanFindUnique: vi.fn(),
-  mockPlanCreate: vi.fn(),
-  mockPlanUpdate: vi.fn(),
+  mockPlanUpsert: vi.fn(),
 }));
 
-// The plan row the mocked database holds, shared by the transaction and the
-// read used by GET so the cache behaves like one store.
+// The plan row the mocked database holds, shared by the cache read, the
+// upsert and the GET read so the cache behaves like one store.
 const store = vi.hoisted(() => ({ row: null as Record<string, unknown> | null }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -34,21 +30,8 @@ vi.mock("@/lib/prisma", () => ({
     assignment: { findFirst: mockAssignmentFindFirst },
     assignmentPlan: {
       findUnique: mockPlanFindUnique,
-      create: mockPlanCreate,
-      update: mockPlanUpdate,
+      upsert: mockPlanUpsert,
     },
-    $executeRaw: mockExecuteRaw,
-    // The body runs against the same mocked store; the real client only adds
-    // advisory locking and rollback on top.
-    $transaction: async (body: (tx: unknown) => unknown) =>
-      body({
-        $executeRaw: mockExecuteRaw,
-        assignmentPlan: {
-          findUnique: mockPlanFindUnique,
-          create: mockPlanCreate,
-          update: mockPlanUpdate,
-        },
-      }),
   },
 }));
 
@@ -114,6 +97,14 @@ function rawRequest(rawBody: string, withSession = true): Request {
 
 const context = { params: Promise.resolve({ assignmentId: "assignment-1" }) };
 
+const FULL_PLAN = (steps: typeof STEPS) => ({
+  steps,
+  totalMinutes: 80,
+  planTotalMinutes: 80,
+  remainingSteps: 0,
+  cached: false,
+});
+
 describe("POST /api/assignments/[assignmentId]/plan", () => {
   beforeEach(() => {
     mockVerifyAccessToken.mockReset().mockResolvedValue({
@@ -123,14 +114,16 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
     mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
     mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
     mockPlanAssignment.mockReset().mockResolvedValue({ ok: true, steps: STEPS });
-    mockExecuteRaw.mockReset().mockResolvedValue(undefined);
     mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
-    mockPlanCreate.mockReset().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-      store.row = { ...data };
-      return store.row;
-    });
-    mockPlanUpdate.mockReset().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-      store.row = { ...store.row, ...data };
+    mockPlanUpsert.mockReset().mockImplementation(async ({ where, create, update }: { where: { userId_assignmentId: { userId: string; assignmentId: string } }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
+      const key = where.userId_assignmentId;
+      const existing =
+        store.row !== null &&
+        store.row.userId === key.userId &&
+        store.row.assignmentId === key.assignmentId
+          ? store.row
+          : null;
+      store.row = existing ? { ...existing, ...update } : { ...create };
       return store.row;
     });
     store.row = null;
@@ -162,43 +155,79 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
       },
       "user-1"
     );
-    expect(body).toEqual({ steps: STEPS, totalMinutes: 80, cached: false });
-    expect(store.row).toMatchObject({ totalMinutes: 80, hoursAvailable: null });
+    expect(body).toEqual(FULL_PLAN(STEPS));
+    expect(store.row).toMatchObject({ totalMinutes: 80 });
   });
 
   it("serves the saved plan on a second identical request without calling the planner again", async () => {
     const first = await POST(postRequest(), context);
-    expect(await first.json()).toEqual({ steps: STEPS, totalMinutes: 80, cached: false });
+    expect(await first.json()).toEqual(FULL_PLAN(STEPS));
 
     mockPlanAssignment.mockClear();
+    mockPlanUpsert.mockClear();
     const second = await POST(postRequest(), context);
     const body = await second.json();
 
     expect(second.status).toBe(200);
     expect(mockPlanAssignment).not.toHaveBeenCalled();
-    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
-    expect(mockPlanUpdate).not.toHaveBeenCalled();
-    expect(body).toEqual({ steps: STEPS, totalMinutes: 80, cached: true });
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+    expect(body).toEqual({ ...FULL_PLAN(STEPS), cached: true });
   });
 
-  it("plans again when tonight's hours change, replacing the saved row", async () => {
-    await POST(postRequest({ hoursAvailable: 2 }), context);
+  it("changing only tonight's hours never calls the AI again", async () => {
+    await POST(postRequest(), context);
     expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
 
     const second = await POST(postRequest({ hoursAvailable: 4 }), context);
     const body = await second.json();
 
-    expect(mockPlanAssignment).toHaveBeenCalledTimes(2);
-    expect(mockPlanAssignment.mock.calls[1][0].hoursAvailable).toBe(4);
-    expect(mockPlanUpdate).toHaveBeenCalledTimes(1);
-    expect(mockPlanCreate).toHaveBeenCalledTimes(1);
-    expect(body).toEqual({ steps: STEPS, totalMinutes: 80, cached: false });
-    expect(store.row).toMatchObject({ hoursAvailable: 4 });
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
+    expect(body).toEqual({ ...FULL_PLAN(STEPS), cached: true });
   });
 
-  it("passes tonight's hours through to the planner", async () => {
+  it("slices tonight's steps off the cached full plan", async () => {
+    await POST(postRequest(), context);
+    // 0.5h is 30 minutes: the 15-minute first step fits, the 45-minute second
+    // does not, so tonight is the first step alone.
+    const second = await POST(postRequest({ hoursAvailable: 0.5 }), context);
+    const body = await second.json();
+
+    expect(body).toEqual({
+      steps: [STEPS[0]],
+      totalMinutes: 15,
+      planTotalMinutes: 80,
+      remainingSteps: 2,
+      cached: true,
+    });
+  });
+
+  it("keeps the first step even when it alone overruns tonight's budget", async () => {
+    mockPlanAssignment.mockResolvedValue({
+      ok: true,
+      steps: [
+        { title: "Read the brief", minutes: 40 },
+        { title: "Write a draft", minutes: 20 },
+        { title: "Polish", minutes: 10 },
+      ],
+    });
+    await POST(postRequest(), context);
+
+    const second = await POST(postRequest({ hoursAvailable: 0.5 }), context);
+    const body = await second.json();
+
+    expect(body).toEqual({
+      steps: [{ title: "Read the brief", minutes: 40 }],
+      totalMinutes: 40,
+      planTotalMinutes: 70,
+      remainingSteps: 2,
+      cached: true,
+    });
+  });
+
+  it("always plans the full assignment: tonight's hours never reach the planner", async () => {
     await POST(postRequest({ hoursAvailable: 2 }), context);
-    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBe(2);
+    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBeNull();
   });
 
   it("accepts an empty JSON object and a body-less request", async () => {
@@ -235,12 +264,16 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
   });
 
   it("accepts the hours bounds 0.5 and 12", async () => {
-    await POST(postRequest({ hoursAvailable: 0.5 }), context);
-    expect(mockAssignmentFindFirst).toHaveBeenCalledTimes(1);
-    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBe(0.5);
-
-    await POST(postRequest({ hoursAvailable: 12 }), context);
-    expect(mockPlanAssignment.mock.calls[1][0].hoursAvailable).toBe(12);
+    for (const [hoursAvailable, expectedSteps] of [
+      [0.5, [STEPS[0]]],
+      [12, STEPS],
+    ] as const) {
+      const response = await POST(postRequest({ hoursAvailable }), context);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.steps).toEqual(expectedSteps);
+    }
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
   });
 
   it("returns 404 for an assignment outside the student's current courses", async () => {
@@ -272,7 +305,7 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
       error:
         "Priority's AI budget for this month is used up, so it couldn't plan this assignment. Try again next month.",
     });
-    expect(mockPlanCreate).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
     expect(store.row).toBeNull();
   });
 
@@ -287,21 +320,24 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
     await expect(response.json()).resolves.toEqual({
       error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
     });
-    expect(mockPlanCreate).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
     expect(store.row).toBeNull();
   });
 
-  it("keeps the saved row alive when a new plan fails", async () => {
+  it("keeps the saved row alive when a re-plan fails", async () => {
     await POST(postRequest(), context);
     mockPlanAssignment.mockResolvedValue({
       ok: false,
       error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
       capReached: false,
     });
-    const response = await POST(postRequest({ hoursAvailable: 3 }), context);
+    // The assignment's inputs change, so the cache is skipped and the AI is
+    // tried again — and the old row must survive the failure.
+    mockAssignmentFindFirst.mockResolvedValue({ ...ASSIGNMENT_ROW, pointsPossible: 101 });
+    const response = await POST(postRequest(), context);
     expect(response.status).toBe(502);
-    expect(store.row).toMatchObject({ hoursAvailable: null, totalMinutes: 80 });
-    expect(mockPlanUpdate).not.toHaveBeenCalled();
+    expect(store.row).toMatchObject({ totalMinutes: 80 });
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
   });
 
   it("forces dynamic rendering", async () => {
@@ -322,13 +358,12 @@ describe("GET /api/assignments/[assignmentId]/plan", () => {
     store.row = null;
   });
 
-  it("returns the saved plan", async () => {
+  it("returns the saved full plan", async () => {
     store.row = {
       assignmentId: "assignment-1",
       userId: "user-1",
       steps: STEPS,
       totalMinutes: 80,
-      hoursAvailable: 2,
       inputHash: "abc",
     };
     const response = await GET(getRequest(), context);
@@ -336,7 +371,6 @@ describe("GET /api/assignments/[assignmentId]/plan", () => {
     await expect(response.json()).resolves.toEqual({
       steps: STEPS,
       totalMinutes: 80,
-      hoursAvailable: 2,
       cached: true,
     });
   });

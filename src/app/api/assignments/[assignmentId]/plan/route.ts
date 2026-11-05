@@ -3,11 +3,15 @@ import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { PLAN_MAX_HOURS, PLAN_MIN_HOURS } from "@/lib/plan-steps";
 import { getOrCreatePlan, getSavedPlan } from "@/lib/plan-cache";
 import { prisma } from "@/lib/prisma";
-import type { PlanInput } from "@/lib/plan-steps";
+import type { PlanInput, PlanStep } from "@/lib/plan-steps";
 
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ assignmentId: string }> };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 async function loadAssignment(userId: string, assignmentId: string) {
   return prisma.assignment.findFirst({
@@ -20,6 +24,23 @@ async function loadAssignment(userId: string, assignmentId: string) {
       pointsPossible: true,
     },
   });
+}
+
+// Tonight's part of the plan: steps in order while the running total fits the
+// budget, always keeping the first step so there is somewhere to start
+// tonight even when it alone overruns.
+function sliceForTonight(steps: readonly PlanStep[], hoursAvailable: number): PlanStep[] {
+  const budgetMinutes = hoursAvailable * 60;
+  const tonight: PlanStep[] = [];
+  let total = 0;
+  for (const step of steps) {
+    if (tonight.length > 0 && total + step.minutes > budgetMinutes) {
+      break;
+    }
+    total += step.minutes;
+    tonight.push(step);
+  }
+  return tonight;
 }
 
 export async function POST(request: Request, context: RouteContext) {
@@ -80,9 +101,15 @@ export async function POST(request: Request, context: RouteContext) {
     // A used-up monthly budget is an app state (503); every other AI failure is upstream (502).
     return NextResponse.json({ error: result.error }, { status: result.capReached ? 503 : 502 });
   }
+
+  // The saved plan covers the whole assignment; tonight's hours only slice it.
+  const steps = hoursAvailable === null ? result.steps : sliceForTonight(result.steps, hoursAvailable);
+  const totalMinutes = steps.reduce((sum, step) => sum + step.minutes, 0);
   return NextResponse.json({
-    steps: result.steps,
-    totalMinutes: result.totalMinutes,
+    steps,
+    totalMinutes,
+    planTotalMinutes: result.totalMinutes,
+    remainingSteps: result.steps.length - steps.length,
     cached: result.cached,
   });
 }
@@ -106,11 +133,6 @@ export async function GET(request: Request, context: RouteContext) {
   return NextResponse.json({
     steps: saved.steps,
     totalMinutes: saved.totalMinutes,
-    hoursAvailable: saved.hoursAvailable,
     cached: true,
   });
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

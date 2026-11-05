@@ -1,61 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const {
-  mockPlanAssignment,
-  mockExecuteRaw,
-  mockPlanFindUnique,
-  mockPlanCreate,
-  mockPlanUpdate,
-  mockPlanFindMany,
-  txOptions,
-} = vi.hoisted(() => ({
+const { mockPlanAssignment, mockPlanFindUnique, mockPlanUpsert, mockPlanFindMany } = vi.hoisted(() => ({
   mockPlanAssignment: vi.fn(),
-  mockExecuteRaw: vi.fn(),
   mockPlanFindUnique: vi.fn(),
-  mockPlanCreate: vi.fn(),
-  mockPlanUpdate: vi.fn(),
+  mockPlanUpsert: vi.fn(),
   mockPlanFindMany: vi.fn(),
-  txOptions: { last: null as unknown },
 }));
 
 const store = vi.hoisted(() => ({ row: null as Record<string, unknown> | null }));
 
-// Mimics the advisory lock's semantics: a transaction may only start reading
-// after every earlier transaction for the same lock has fully committed, so
-// the second of two racing first requests re-reads the cache after the first
-// one has written its row.
-const lockChain = vi.hoisted(() => ({ chain: Promise.resolve() }));
-
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    $transaction: async (
-      body: (tx: unknown) => unknown,
-      options?: unknown,
-    ) => {
-      txOptions.last = options;
-      const lock = lockChain.chain.then(() => undefined);
-      let release!: () => void;
-      const done = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      lockChain.chain = lock.then(() => done);
-      try {
-        return await body({
-          $executeRaw: (...args: unknown[]) => {
-            mockExecuteRaw(...args);
-            return lock;
-          },
-          assignmentPlan: {
-            findUnique: mockPlanFindUnique,
-            create: mockPlanCreate,
-            update: mockPlanUpdate,
-          },
-        });
-      } finally {
-        release();
-      }
+    assignmentPlan: {
+      findUnique: mockPlanFindUnique,
+      upsert: mockPlanUpsert,
+      findMany: mockPlanFindMany,
     },
-    assignmentPlan: { findUnique: mockPlanFindUnique, findMany: mockPlanFindMany },
   },
 }));
 
@@ -71,7 +31,7 @@ import {
   planInputHash,
   savedPlanHours,
 } from "./plan-cache";
-import type { PlanInput, PlanStep } from "./plan-steps";
+import { PLAN_MAX_STEP_MINUTES, PLAN_MAX_TITLE_CHARS, type PlanInput, type PlanStep } from "./plan-steps";
 
 const MEMBER_INPUT: PlanInput = {
   title: "Project proposal",
@@ -94,7 +54,6 @@ function planRow(overrides: Record<string, unknown> = {}, input: PlanInput = MEM
     assignmentId: "assignment-1",
     steps: STEPS,
     totalMinutes: 80,
-    hoursAvailable: input.hoursAvailable,
     inputHash: planInputHash(input),
     ...overrides,
   };
@@ -112,8 +71,6 @@ describe("planInputHash", () => {
     ["dueAt", { dueAt: new Date("2026-12-01T04:00:00Z") }],
     ["hasDueDate", { hasDueDate: false }],
     ["pointsPossible", { pointsPossible: 50 }],
-    ["hoursAvailable", { hoursAvailable: 4 }],
-    ["hoursAvailable null", { hoursAvailable: null }],
   ])("changes when the %s input changes", (_field, override) => {
     const changed = { ...MEMBER_INPUT, ...override };
     expect(planInputHash(changed)).not.toBe(planInputHash(MEMBER_INPUT));
@@ -123,23 +80,29 @@ describe("planInputHash", () => {
     const changed = { ...MEMBER_INPUT, dueAt: new Date("2026-10-19T03:59:00.001Z") };
     expect(planInputHash(changed)).not.toBe(planInputHash(MEMBER_INPUT));
   });
+
+  it("ignores tonight's hours: the saved plan is never capped by them", () => {
+    expect(planInputHash(MEMBER_INPUT)).toBe(planInputHash({ ...MEMBER_INPUT, hoursAvailable: null }));
+    expect(planInputHash(MEMBER_INPUT)).toBe(planInputHash({ ...MEMBER_INPUT, hoursAvailable: 12 }));
+  });
 });
 
 describe("getOrCreatePlan", () => {
   beforeEach(() => {
     mockPlanAssignment.mockReset().mockResolvedValue({ ok: true, steps: STEPS });
-    mockExecuteRaw.mockReset().mockResolvedValue(undefined);
     mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
-    mockPlanCreate.mockReset().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-      store.row = { ...data };
-      return store.row;
-    });
-    mockPlanUpdate.mockReset().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
-      store.row = { ...store.row, ...data };
+    mockPlanUpsert.mockReset().mockImplementation(async ({ where, create, update }: { where: { userId_assignmentId: { userId: string; assignmentId: string } }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
+      const key = where.userId_assignmentId;
+      const existing =
+        store.row !== null &&
+        store.row.userId === key.userId &&
+        store.row.assignmentId === key.assignmentId
+          ? store.row
+          : null;
+      store.row = existing ? { ...existing, ...update } : { ...create };
       return store.row;
     });
     mockPlanFindMany.mockReset().mockResolvedValue([]);
-    txOptions.last = null;
     store.row = null;
   });
 
@@ -150,11 +113,19 @@ describe("getOrCreatePlan", () => {
 
     expect(result).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: true });
     expect(mockPlanAssignment).not.toHaveBeenCalled();
-    expect(mockPlanCreate).not.toHaveBeenCalled();
-    expect(mockPlanUpdate).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
     expect(mockPlanFindUnique).toHaveBeenCalledWith({
       where: { userId_assignmentId: { userId: "user-1", assignmentId: "assignment-1" } },
     });
+  });
+
+  it("serves the saved plan even when tonight's hours change", async () => {
+    store.row = planRow();
+
+    const result = await getOrCreatePlan("user-1", "assignment-1", { ...MEMBER_INPUT, hoursAvailable: 12 });
+
+    expect(result).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: true });
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
   });
 
   it("plans and saves a row when none exists, with cached false", async () => {
@@ -162,23 +133,33 @@ describe("getOrCreatePlan", () => {
 
     expect(result).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: false });
     expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
-    expect(mockPlanCreate).toHaveBeenCalledWith({
-      data: {
+    expect(mockPlanUpsert).toHaveBeenCalledWith({
+      where: { userId_assignmentId: { userId: "user-1", assignmentId: "assignment-1" } },
+      create: {
         userId: "user-1",
         assignmentId: "assignment-1",
         steps: STEPS,
         totalMinutes: 80,
-        hoursAvailable: 2.5,
+        inputHash: planInputHash(MEMBER_INPUT),
+      },
+      update: {
+        steps: STEPS,
+        totalMinutes: 80,
         inputHash: planInputHash(MEMBER_INPUT),
       },
     });
-    expect(mockPlanUpdate).not.toHaveBeenCalled();
     expect(store.row).toMatchObject({ inputHash: planInputHash(MEMBER_INPUT), totalMinutes: 80 });
   });
 
-  it("replaces the saved row when any plan input changes, calling the AI once", async () => {
+  it("sends the planner an uncapped assignment whatever tonight's hours are", async () => {
+    await getOrCreatePlan("user-1", "assignment-1", { ...MEMBER_INPUT, hoursAvailable: 3 });
+
+    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBeNull();
+  });
+
+  it("replaces the saved row when a plan input changes, calling the AI once", async () => {
     store.row = planRow();
-    const changed = { ...MEMBER_INPUT, hoursAvailable: 4 };
+    const changed = { ...MEMBER_INPUT, pointsPossible: 300 };
     const newSteps: PlanStep[] = [
       { title: "Re-skim", minutes: 10 },
       { title: "Redraft", minutes: 30 },
@@ -190,20 +171,16 @@ describe("getOrCreatePlan", () => {
 
     expect(result).toEqual({ ok: true, steps: newSteps, totalMinutes: 60, cached: false });
     expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
-    expect(mockPlanUpdate).toHaveBeenCalledWith({
-      where: { userId_assignmentId: { userId: "user-1", assignmentId: "assignment-1" } },
-      data: {
-        steps: newSteps,
-        totalMinutes: 60,
-        hoursAvailable: 4,
-        inputHash: planInputHash(changed),
-      },
-    });
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
     expect(store.row).toMatchObject({
       inputHash: planInputHash(changed),
       totalMinutes: 60,
-      hoursAvailable: 4,
     });
+    // And the planner is asked again if the old inputs ever come back: the
+    // row they used to match is gone.
+    const old = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
+    expect(old).toMatchObject({ ok: true, cached: false });
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(2);
   });
 
   it("returns the AI failure unchanged and leaves a saved plan untouched", async () => {
@@ -219,11 +196,7 @@ describe("getOrCreatePlan", () => {
     const result = await getOrCreatePlan("user-1", "assignment-1", changed);
 
     expect(result).toEqual(failure);
-    expect(mockPlanUpdate).not.toHaveBeenCalled();
-    expect(mockPlanCreate).not.toHaveBeenCalled();
-    // The old plan still serves its own inputs.
-    const stillCached = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
-    expect(stillCached).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: true });
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
   });
 
   it("returns the AI failure unchanged and saves no row when none exists", async () => {
@@ -241,33 +214,7 @@ describe("getOrCreatePlan", () => {
     expect(store.row).toBeNull();
   });
 
-  it("reads the cache only after taking the advisory lock", async () => {
-    const calls: string[] = [];
-    mockExecuteRaw.mockImplementation(() => {
-      calls.push("lock");
-      return Promise.resolve(undefined);
-    });
-    mockPlanFindUnique.mockImplementation(() => {
-      calls.push("read");
-      return Promise.resolve(null);
-    });
-
-    await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
-
-    expect(calls.indexOf("lock")).toBeLessThan(calls.indexOf("read"));
-  });
-
-  it("gives the transaction time beyond the AI timeout", async () => {
-    await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
-
-    const options = txOptions.last as { timeout: number };
-    expect(options).toEqual({ timeout: expect.any(Number) });
-    // AI_TIMEOUT_MS defaults to 60000 in this environment; the transaction
-    // must survive the whole provider call plus bookkeeping.
-    expect(options.timeout).toBeGreaterThan(60_000);
-  });
-
-  it("does not send two racing first requests to the AI: the second re-reads the cache", async () => {
+  it("shares one AI call between two parallel requests for the same inputs", async () => {
     let releasePlan!: () => void;
     const gate = new Promise<void>((resolve) => {
       releasePlan = resolve;
@@ -279,29 +226,90 @@ describe("getOrCreatePlan", () => {
 
     const onePromise = getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
     const twoPromise = getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
-    // The winner sits inside its AI call waiting on the gate, its lock still
-    // held; the loser must be waiting for that lock and not re-planning.
     await vi.waitFor(() => expect(mockPlanAssignment).toHaveBeenCalledTimes(1));
+    // The second request must join the in-flight plan, not make its own.
     expect(mockPlanFindUnique).toHaveBeenCalledTimes(1);
     releasePlan();
     const [one, two] = await Promise.all([onePromise, twoPromise]);
 
     expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
     expect(one.ok && two.ok).toBe(true);
     if (one.ok && two.ok) {
-      const [uncached, cached] = one.cached ? [two, one] : [one, two];
-      expect(uncached).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: false });
-      expect(cached).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: true });
+      expect(two.steps).toEqual(one.steps);
+      expect(two.totalMinutes).toBe(one.totalMinutes);
     }
   });
 
-  it("re-plans when the saved hash matches no current input, even though a row exists", async () => {
-    store.row = planRow({ inputHash: "stale-hash-from-old-inputs" });
+  it("releases the in-flight key after a failure, so the next call retries the AI", async () => {
+    const failure = {
+      ok: false,
+      error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+      capReached: false,
+    };
+    mockPlanAssignment.mockResolvedValue(failure);
+
+    expect(await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT)).toEqual(failure);
+
+    const success = { ok: true, steps: STEPS } as const;
+    mockPlanAssignment.mockResolvedValue(success);
+    expect(await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT)).toMatchObject({ ok: true });
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(2);
+  });
+
+  it("propagates a failed cache read, stays silent on process unhandledRejection, and releases the key", async () => {
+    const rejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown): void => {
+      rejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandledRejection);
+    try {
+      const boom = new Error("database down");
+      mockPlanFindUnique.mockRejectedValueOnce(boom).mockResolvedValue(null);
+
+      await expect(getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT)).rejects.toBe(boom);
+
+      // Node reports unhandled rejections at the end of the sweep, so give the
+      // process a settle window before trusting the empty list.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(rejections).toEqual([]);
+
+      // The released key lets the next call run its own cache read.
+      const second = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
+      expect(second).toMatchObject({ ok: true, cached: false });
+      expect(mockPlanFindUnique).toHaveBeenCalledTimes(2);
+      expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandledRejection);
+    }
+  });
+
+  it("writes nothing on a failed AI call but still retries rather than serving the failure", async () => {
+    const failure = {
+      ok: false,
+      error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+      capReached: false,
+    };
+    mockPlanAssignment.mockResolvedValueOnce(failure).mockResolvedValueOnce({ ok: true, steps: STEPS });
+
+    const first = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
+    const second = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
+
+    expect(first).toEqual(failure);
+    expect(second).toMatchObject({ ok: true, cached: false });
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
+    expect(store.row).toMatchObject({ totalMinutes: 80 });
+  });
+
+  it("still returns the paid-for plan when saving it fails", async () => {
+    const couldNotSave = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockPlanUpsert.mockRejectedValue(new Error("database down"));
 
     const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
 
-    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
-    expect(result.ok && !result.cached).toBe(true);
+    expect(result).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: false });
+    expect(couldNotSave).toHaveBeenCalledWith("plan-cache: could not save a plan");
+    couldNotSave.mockRestore();
   });
 });
 
@@ -310,22 +318,22 @@ describe("savedPlanHours", () => {
     mockPlanFindMany.mockReset().mockResolvedValue([]);
   });
 
-  it("maps every saved plan's total to hours in one query", async () => {
+  it("maps every saved plan's total and hash in one query", async () => {
     mockPlanFindMany.mockResolvedValue([
-      { assignmentId: "a", totalMinutes: 90 },
-      { assignmentId: "b", totalMinutes: 45 },
+      { assignmentId: "a", totalMinutes: 90, inputHash: "hash-a" },
+      { assignmentId: "b", totalMinutes: 45, inputHash: "hash-b" },
     ]);
 
-    const hours = await savedPlanHours("user-1");
+    const plans = await savedPlanHours("user-1");
 
     expect(mockPlanFindMany).toHaveBeenCalledTimes(1);
     expect(mockPlanFindMany).toHaveBeenCalledWith({
       where: { userId: "user-1" },
-      select: { assignmentId: true, totalMinutes: true },
+      select: { assignmentId: true, totalMinutes: true, inputHash: true },
     });
-    expect(hours.get("a")).toBe(1.5);
-    expect(hours.get("b")).toBe(0.75);
-    expect(hours.size).toBe(2);
+    expect(plans.get("a")).toEqual({ totalMinutes: 90, inputHash: "hash-a" });
+    expect(plans.get("b")).toEqual({ totalMinutes: 45, inputHash: "hash-b" });
+    expect(plans.size).toBe(2);
   });
 });
 
@@ -335,29 +343,62 @@ describe("getSavedPlan", () => {
     store.row = null;
   });
 
-  it("returns the saved plan with steps, total and tonight hours", async () => {
+  it("returns the saved plan with steps and total", async () => {
     store.row = planRow();
 
     const saved = await getSavedPlan("user-1", "assignment-1");
 
-    expect(saved).toEqual({ steps: STEPS, totalMinutes: 80, hoursAvailable: 2.5 });
+    expect(saved).toEqual({ steps: STEPS, totalMinutes: 80 });
   });
 
   it("answers null when nothing is saved", async () => {
     expect(await getSavedPlan("user-1", "assignment-1")).toBeNull();
   });
+
+  it("answers null when the stored blob breaks the plan bounds", async () => {
+    store.row = planRow({ steps: [], totalMinutes: 0 });
+
+    expect(await getSavedPlan("user-1", "assignment-1")).toBeNull();
+  });
 });
 
 describe("parseSavedSteps", () => {
-  it("accepts a steps blob and rejects anything else", () => {
-    expect(parseSavedSteps([{ title: "A", minutes: 10 }, { title: "B", minutes: 5 }])).toEqual([
-      { title: "A", minutes: 10 },
-      { title: "B", minutes: 5 },
-    ]);
-    expect(parseSavedSteps(undefined)).toBeNull();
+  it("accepts a steps blob that matches the row's total", () => {
+    expect(parseSavedSteps(STEPS, 80)).toEqual(STEPS);
+  });
+
+  it("rejects every blob that parsePlanSteps would reject", () => {
+    // Fewer than three or more than seven steps.
+    expect(parseSavedSteps([], 0)).toBeNull();
+    expect(parseSavedSteps(STEPS.slice(0, 2), 60)).toBeNull();
+    expect(
+      parseSavedSteps(
+        Array.from({ length: 8 }, () => ({ title: "Same", minutes: 10 })),
+        80,
+      ),
+    ).toBeNull();
+    // A blank or overlong title.
+    expect(parseSavedSteps([{ title: "   ", minutes: 30 }, ...STEPS.slice(1)], 80)).toBeNull();
+    const long = "x".repeat(PLAN_MAX_TITLE_CHARS + 1);
+    expect(parseSavedSteps([{ title: long, minutes: 30 }, ...STEPS.slice(1)], 80)).toBeNull();
+    // Out-of-bounds minutes.
+    expect(parseSavedSteps([{ title: "A", minutes: 0 }, ...STEPS.slice(1)], 80)).toBeNull();
+    expect(
+      parseSavedSteps([{ title: "A", minutes: PLAN_MAX_STEP_MINUTES + 1 }, ...STEPS.slice(1)], 80),
+    ).toBeNull();
+    // Non-step entries and non-array blobs.
+    expect(parseSavedSteps([{ minutes: 30 }, ...STEPS.slice(1)], 80)).toBeNull();
     expect(parseSavedSteps("[]")).toBeNull();
-    expect(parseSavedSteps([{ minutes: 10 }])).toBeNull();
-    expect(parseSavedSteps([{ title: "A", minutes: 2.5 }])).toBeNull();
-    expect(parseSavedSteps("not an array")).toBeNull();
+    expect(parseSavedSteps(undefined)).toBeNull();
+  });
+
+  it("rejects a total that disagrees with the steps", () => {
+    expect(parseSavedSteps(STEPS, 79)).toBeNull();
+    expect(parseSavedSteps(STEPS, 81)).toBeNull();
+  });
+
+  it("trims titles, never their minutes", () => {
+    const blob = [{ title: "  Skim the brief  ", minutes: 15 }, ...STEPS.slice(1)];
+    expect(parseSavedSteps(blob, 80)).toEqual(STEPS);
   });
 });

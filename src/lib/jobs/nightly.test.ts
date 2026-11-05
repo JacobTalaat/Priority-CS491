@@ -444,6 +444,8 @@ describe("runNightlyTick against the real loadOpenWork", () => {
     );
     mockDeliveryUpdate.mockReset().mockResolvedValue({});
     mockSendToUser.mockReset().mockResolvedValue({ sent: 1, failed: 0, removed: 0 });
+    // The real loadOpenWork also reads saved plan hours; no test here makes one.
+    mockSavedPlansFindMany.mockReset().mockResolvedValue([]);
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 

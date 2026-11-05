@@ -15,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { loadOpenWork } from "./ranking-data";
+import { planInputHash } from "./plan-cache";
 import { reasonFor } from "./item-reason";
 import { rankOpenWork, type OpenWorkItem, type RankedItem } from "./ranking";
 
@@ -169,7 +170,17 @@ describe("loadOpenWork", () => {
     mockCourseFindMany.mockResolvedValue([course]);
     // 90 planned minutes = 1.5 hours. Half the grade on each item: the planned
     // one is slower to finish, so it must drop behind the unplanned twin.
-    mockSavedPlansFindMany.mockResolvedValue([{ assignmentId: "hw-z", totalMinutes: 90 }]);
+    const planHash = planInputHash({
+      title: "Aardvark",
+      description: null,
+      dueAt: new Date("2026-10-14T17:00:00-04:00"),
+      hasDueDate: true,
+      pointsPossible: 50,
+      hoursAvailable: null,
+    });
+    mockSavedPlansFindMany.mockResolvedValue([
+      { assignmentId: "hw-z", totalMinutes: 90, inputHash: planHash },
+    ]);
 
     const ranked = await loadOpenWork("user-1", NOW);
 
@@ -180,21 +191,61 @@ describe("loadOpenWork", () => {
     expect(mockSavedPlansFindMany).toHaveBeenCalledTimes(1);
   });
 
-  it("still counts a stale plan: the hours stand until a new plan is made", async () => {
+  it("ignores a plan whose hash no longer matches the assignment", async () => {
     mockCourseFindMany.mockResolvedValue([
       {
         id: "course-1",
         name: "Algorithms",
         gradeSetup: null,
-        assignments: [assignment("hw-old", { title: "Problem set" })],
+        assignments: [
+          assignment("hw-old", {
+            title: "Problem set",
+            dueAt: new Date("2026-10-14T17:00:00-04:00"),
+            hasDueDate: true,
+          }),
+        ],
       },
     ]);
-    // Whatever the hash says, the row is the best estimate available.
-    mockSavedPlansFindMany.mockResolvedValue([{ assignmentId: "hw-old", totalMinutes: 120 }]);
+    // The plan row was made for a different description than Canvas now has,
+    // so its hours are not this assignment's plan and must be ignored.
+    mockSavedPlansFindMany.mockResolvedValue([
+      {
+        assignmentId: "hw-old",
+        totalMinutes: 120,
+        inputHash: planInputHash({
+          title: "Problem set",
+          description: "An older Canvas description",
+          dueAt: new Date("2026-10-14T17:00:00-04:00"),
+          hasDueDate: true,
+          pointsPossible: 50,
+          hoursAvailable: null,
+        }),
+      },
+    ]);
 
     const ranked = await loadOpenWork("user-1", NOW);
 
-    expect(ranked[0]).toMatchObject({ assignmentId: "hw-old", hours: 2, score: 50 });
+    expect(ranked[0]).toMatchObject({ assignmentId: "hw-old", hours: null, score: 100 });
+  });
+
+  it("logs and keeps ranking without hours when the plan query fails", async () => {
+    const couldNotRank = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCourseFindMany.mockResolvedValue([
+      {
+        id: "course-1",
+        name: "Algorithms",
+        gradeSetup: null,
+        assignments: [assignment("hw-1", { title: "Problem set" })],
+      },
+    ]);
+    mockSavedPlansFindMany.mockRejectedValue(new Error("database down"));
+
+    const ranked = await loadOpenWork("user-1", NOW);
+
+    expect(ranked).toHaveLength(1);
+    expect(ranked[0]).toMatchObject({ assignmentId: "hw-1", hours: null, score: 100 });
+    expect(couldNotRank).toHaveBeenCalledWith("ranking: saved plan hours unavailable");
+    couldNotRank.mockRestore();
   });
 
   it("falls back to points shares when the saved setup does not validate", async () => {

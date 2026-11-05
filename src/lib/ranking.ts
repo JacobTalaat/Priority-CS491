@@ -7,8 +7,8 @@ export type OpenWorkItem = {
   title: string;
   dueAt: Date | null;
   share: number | null;
-  // The saved AI plan's total, in hours. A stale plan still counts: it is the
-  // best estimate until a new plan is made, and the score divides by it.
+  // The saved AI plan's total, in hours, when that plan still matches the
+  // assignment's inputs; the score divides by it (default 1 when null).
   hours: number | null;
   graded: boolean;
 };

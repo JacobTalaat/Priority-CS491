@@ -4,7 +4,6 @@ CREATE TABLE "AssignmentPlan" (
     "assignmentId" TEXT NOT NULL,
     "steps" JSONB NOT NULL,
     "totalMinutes" INTEGER NOT NULL,
-    "hoursAvailable" DOUBLE PRECISION,
     "inputHash" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
