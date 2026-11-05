@@ -325,6 +325,9 @@ model SyncRun {
   usersSucceeded Int
   usersFailed    Int
   gradesPosted   Int
+  // Set once by the tick that alerts the finished run; doubles as the claim
+  // so overlapping ticks never alert the same run twice.
+  alertedAt      DateTime?
 
   failures SyncFailure[]
   attempts SyncAttempt[]

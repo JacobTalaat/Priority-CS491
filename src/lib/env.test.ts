@@ -82,6 +82,57 @@ describe("CRON_SECRET", () => {
   });
 });
 
+describe("SYNC_ALERT_WEBHOOK_URL", () => {
+  it("returns null when it is unset", () => {
+    expect(readEnv({}).syncAlertWebhookUrl).toBeNull();
+  });
+
+  it("returns null when it is blank", () => {
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: "" }).syncAlertWebhookUrl).toBeNull();
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: "   " }).syncAlertWebhookUrl).toBeNull();
+  });
+
+  it("throws naming SYNC_ALERT_WEBHOOK_URL when it is not a URL at all", () => {
+    expect(() => readEnv({ SYNC_ALERT_WEBHOOK_URL: "not a url" }).syncAlertWebhookUrl).toThrow(
+      "SYNC_ALERT_WEBHOOK_URL"
+    );
+  });
+
+  it("rejects a plain http URL even on a Discord host", () => {
+    expect(() =>
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: "http://discord.com/api/webhooks/1/secret" }).syncAlertWebhookUrl
+    ).toThrow("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL");
+  });
+
+  it("rejects a host that is not Discord", () => {
+    expect(() =>
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: "https://slack.example.com/api/webhooks/1/x" }).syncAlertWebhookUrl
+    ).toThrow("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL");
+  });
+
+  it("rejects a Discord host whose path is not a webhook path", () => {
+    expect(() =>
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: "https://discord.com/api/other" }).syncAlertWebhookUrl
+    ).toThrow("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL");
+  });
+
+  it("accepts a Discord webhook URL on discord.com", () => {
+    const url = "https://discord.com/api/webhooks/12345/really-a-secret";
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: url }).syncAlertWebhookUrl).toBe(url);
+  });
+
+  it("accepts a Discord webhook URL on discordapp.com", () => {
+    const url = "https://discordapp.com/api/webhooks/12345/really-a-secret";
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: url }).syncAlertWebhookUrl).toBe(url);
+  });
+
+  it("accepts a webhook URL surrounded by whitespace", () => {
+    expect(
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: " https://discord.com/api/webhooks/1/x " }).syncAlertWebhookUrl
+    ).toBe("https://discord.com/api/webhooks/1/x");
+  });
+});
+
 describe("AI_BASE_URL", () => {
   it("throws naming AI_BASE_URL when it is missing", () => {
     expect(() => readEnv({}).aiBaseUrl).toThrow("AI_BASE_URL");

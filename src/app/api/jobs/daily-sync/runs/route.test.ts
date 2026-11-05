@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockEnv, mockSyncRunFindMany } = vi.hoisted(() => ({
+const { mockEnv, mockSyncRunFindMany, mockSyncFailureGroupBy } = vi.hoisted(() => ({
   mockEnv: { cronSecret: undefined as string | undefined },
   mockSyncRunFindMany: vi.fn(),
+  mockSyncFailureGroupBy: vi.fn(),
 }));
 
 vi.mock("@/lib/env", () => ({
@@ -21,6 +22,7 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     syncRun: { findMany: mockSyncRunFindMany },
+    syncFailure: { groupBy: mockSyncFailureGroupBy },
   },
 }));
 
@@ -37,7 +39,7 @@ function requestWithHeader(header: string | null) {
   return new Request("http://localhost/api/jobs/daily-sync/runs", { method: "GET", headers });
 }
 
-function runRow(id: string, day: string, failed: number) {
+function runRow(id: string, day: string, failed: number, alertedAt: Date | null = null) {
   return {
     id,
     day,
@@ -47,20 +49,28 @@ function runRow(id: string, day: string, failed: number) {
     usersSucceeded: 3 - failed,
     usersFailed: failed,
     gradesPosted: 4,
+    alertedAt,
   };
 }
 
 describe("GET /api/jobs/daily-sync/runs", () => {
   beforeEach(() => {
     mockEnv.cronSecret = GOOD_SECRET;
-    mockSyncRunFindMany.mockReset().mockResolvedValue([runRow("run-2", "2026-10-22", 0), runRow("run-1", "2026-10-21", 1)]);
+    mockSyncRunFindMany
+      .mockReset()
+      .mockResolvedValue([runRow("run-2", "2026-10-22", 0), runRow("run-1", "2026-10-21", 1, new Date("2026-10-22T07:03:00Z"))]);
+    mockSyncFailureGroupBy
+      .mockReset()
+      .mockResolvedValue([
+        { runId: "run-1", kind: "unauthorized", _count: { _all: 1 } },
+      ]);
   });
 
   afterEach(() => {
     mockEnv.cronSecret = undefined;
   });
 
-  it("returns the last 7 runs with their counts", async () => {
+  it("returns the last 7 runs with their counts, failures by kind, and alert time", async () => {
     const res = await GET(requestWithHeader(GOOD_HEADER));
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({
@@ -74,6 +84,8 @@ describe("GET /api/jobs/daily-sync/runs", () => {
           usersSucceeded: 3,
           usersFailed: 0,
           gradesPosted: 4,
+          failuresByKind: {},
+          alertedAt: null,
         },
         {
           runId: "run-1",
@@ -84,12 +96,20 @@ describe("GET /api/jobs/daily-sync/runs", () => {
           usersSucceeded: 2,
           usersFailed: 1,
           gradesPosted: 4,
+          failuresByKind: { unauthorized: 1 },
+          alertedAt: "2026-10-22T07:03:00.000Z",
         },
       ],
     });
     expect(mockSyncRunFindMany).toHaveBeenCalledWith({
       orderBy: { startedAt: "desc" },
       take: 7,
+    });
+    expect(mockSyncFailureGroupBy).toHaveBeenCalledTimes(1);
+    expect(mockSyncFailureGroupBy).toHaveBeenCalledWith({
+      by: ["runId", "kind"],
+      where: { runId: { in: ["run-2", "run-1"] } },
+      _count: { _all: true },
     });
   });
 

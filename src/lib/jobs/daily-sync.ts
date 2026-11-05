@@ -2,6 +2,7 @@ import { CalendarFeedError } from "@/lib/calendar-feed";
 import { CanvasError } from "@/lib/canvas";
 import { deliverGradePostedNotifications } from "@/lib/grade-posted-notify";
 import { acquireSyncLock, releaseSyncLock, syncUser } from "@/lib/import/sync";
+import { alertFinishedRun } from "@/lib/jobs/sync-alerts";
 import { prisma } from "@/lib/prisma";
 
 // A serverless tick runs under a hard per-request time limit, so it stops
@@ -207,6 +208,15 @@ export async function runDailyTick(now: () => Date = () => new Date()): Promise<
         where: { id: run.id },
         select: { usersSucceeded: true, usersFailed: true, gradesPosted: true },
       });
+  if (finished) {
+    // One alert per finished run, best effort: the tick result must not change,
+    // and a zero-failure day sends nothing inside alertFinishedRun.
+    try {
+      await alertFinishedRun(run.id);
+    } catch {
+      console.error("daily-sync alert: failed to send the alert");
+    }
+  }
   return {
     day,
     attemptedThisTick,

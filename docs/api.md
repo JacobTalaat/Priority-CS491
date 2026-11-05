@@ -1889,6 +1889,8 @@ Runs one tick of the daily Canvas sync job. Every call counts: the job is a resu
 
 Before each user is synced, the tick tries to take that account's sync lock. A student mid "Sync now" is recorded as `skipped-locked` for the day and never retried today, without counting as a failure. An attempt that stayed unfinished for more than 5 minutes (its process was killed) is reaped by the next tick as a timeout failure. Failures are recorded in `SyncFailure` with a fixed message per kind (`unauthorized`, `network`, `http`, `timeout`, `other`) that never contains raw error text, and each failed user also logs one fixed console line. After a successful sync, a "Grade posted" web push goes out for each grade detected in the last 12 hours (at most 3 per sync, once per grade) as described under `POST /api/canvas/sync`; turning `notifyGradePosted` off discards the pending grades.
 
+**Sync failure alerts.** The tick that finishes a day's run (sets `finishedAt`) fires one alert if that run has `usersFailed` above 0: a single short summary line with counts only — day, how many of how many students failed, and the failure kinds with counts (sorted by count, then name), for example `Priority daily sync 2026-11-05: 3 of 41 students failed (unauthorized 2, network 1). Details: GET /api/jobs/daily-sync/runs`. It never carries user ids, emails, names, URLs, or raw error text. The line is always written to the console (prefixed `daily-sync alert:`), so failures are readable in one place without any configuration; full per-run detail is in `SyncFailure` and exposed by `GET /api/jobs/daily-sync/runs`. When `SYNC_ALERT_WEBHOOK_URL` is set (an `https` Discord webhook URL, host `discord.com` or `discordapp.com`, path starting `/api/webhooks/`), the same line is also posted to that channel as JSON with no mentions. The webhook is posted once per run, with a 5-second timeout and `redirect: error`; a non-2xx answer, a timeout, or a network error is logged as one fixed line (`daily-sync alert: webhook post failed`) and never retried and never names the URL, which embeds a secret. The alert can never fail the tick, and a zero-failure day sends nothing; `alertedAt` on the run records that the alert went out, so overlapping ticks cannot post twice.
+
 This route is protected by a shared secret rather than an app session so any scheduler can call it. Send `Authorization: Bearer <CRON_SECRET>`. See `.env.example` for three ways to schedule the call (Vercel Cron, a crontab line with curl, or a GitHub Actions schedule).
 
 - **Method**: `GET`
@@ -2003,7 +2005,7 @@ curl -i -X POST http://localhost:3000/api/jobs/daily-sync \
 
 ### `GET /api/jobs/daily-sync/runs`
 
-Returns the last 7 daily-sync runs (one per America/New_York day) with their day totals, so anyone can check that the job ran — for example on two consecutive days — without database access. Same shared secret as the tick routes.
+Returns the last 7 daily-sync runs (one per America/New_York day) with their day totals, the failure kinds with counts, and when the alert went out, so anyone can check that the job ran — for example on two consecutive days — without database access. Same shared secret as the tick routes.
 
 - **Method**: `GET`
 - **Path**: `/api/jobs/daily-sync/runs`
@@ -2019,7 +2021,7 @@ curl -i http://localhost:3000/api/jobs/daily-sync/runs \
 
 **Response**
 
-`200` — the most recent runs, newest first (up to 7):
+`200` — the most recent runs, newest first (up to 7). `failuresByKind` maps a failure kind to how many `SyncFailure` rows the run has (omitted kinds have none); `alertedAt` is when the finished run's alert was sent (see the daily-sync section above), `null` for an unfinished or zero-failure run:
 
 ```json
 {
@@ -2032,7 +2034,9 @@ curl -i http://localhost:3000/api/jobs/daily-sync/runs \
       "usersTotal": 3,
       "usersSucceeded": 3,
       "usersFailed": 0,
-      "gradesPosted": 4
+      "gradesPosted": 4,
+      "failuresByKind": {},
+      "alertedAt": null
     }
   ]
 }
