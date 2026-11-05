@@ -113,6 +113,10 @@ describe("readEnv APNS variables", () => {
     );
   });
 
+  it("defaults APNS_ENVIRONMENT to sandbox when .env.example's empty string ships", () => {
+    expect(readEnv({ ...valid, APNS_ENVIRONMENT: "" }).apns?.environment).toBe("sandbox");
+  });
+
   it("rejects an environment value that is neither sandbox nor production", () => {
     expect(() => readEnv({ ...valid, APNS_ENVIRONMENT: "staging" }).apns).toThrow(
       'APNS_ENVIRONMENT must be "sandbox" or "production"',

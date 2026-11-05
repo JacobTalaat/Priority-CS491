@@ -31,20 +31,35 @@ export async function POST(request: Request) {
     );
   }
   // Reading the getter once puts every branch below on the same config view.
-  const apns = env.apns;
-  if (!apns) {
-    // Nothing was sent, so the reserved slot goes back to the window.
+  // Everything between the reservation and the actual send is a pre-send
+  // failure: the slot goes back to the window and the caller is told to try
+  // again, rather than spending budget on a request that sent nothing.
+  let devices = [] as { id: string; token: string }[];
+  try {
+    const apns = env.apns;
+    if (!apns) {
+      refundTestSend(user.id);
+      return NextResponse.json(
+        { error: "Apple push is not set up on this server." },
+        { status: 503 }
+      );
+    }
+    devices = await prisma.deviceToken.findMany({
+      where: { userId: user.id },
+      orderBy: { updatedAt: "desc" },
+      select: { id: true, token: true },
+    });
+  } catch (error) {
+    // A refusal to even read the settings or the devices is not an attempted
+    // send, so the budget is refunded exactly once here.
+    console.error("Test notification could not be sent.");
+    void error;
     refundTestSend(user.id);
     return NextResponse.json(
-      { error: "Apple push is not set up on this server." },
-      { status: 503 }
+      { error: "Couldn't send a test notification right now." },
+      { status: 500 }
     );
   }
-  const devices = await prisma.deviceToken.findMany({
-    where: { userId: user.id },
-    orderBy: { updatedAt: "desc" },
-    select: { id: true, token: true },
-  });
   if (devices.length === 0) {
     refundTestSend(user.id);
     return NextResponse.json(

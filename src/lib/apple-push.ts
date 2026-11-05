@@ -18,6 +18,10 @@ export type AppleTarget = { id: string; token: string };
 // more often than every 20 minutes, so each token is reused for 50.
 const PROVIDER_TOKEN_LIFETIME_MS = 50 * 60 * 1000;
 
+// Apple asks providers to keep connections open and can throttle rapid
+// connect/disconnect, so sessions sit in a pool and idle out slowly.
+const SESSION_IDLE_CLOSE_MS = 5 * 60 * 1000;
+
 type CachedProviderToken = { jwt: string; issuedAtMs: number; config: ApnsConfig };
 let cachedProviderToken: CachedProviderToken | null = null;
 
@@ -27,11 +31,136 @@ export type ApnsTransportRequest = {
   headers: Record<string, string>;
   body: string;
   timeoutMs: number;
+  // Test-only: plain-text h2c instead of TLS, so tests can drive the real
+  // transport against a local http2.createServer. sendApplePush never sets it.
+  insecure?: boolean;
 };
 
 export type ApnsTransportResponse = { status: number; body: string };
 
 export type ApnsTransport = (request: ApnsTransportRequest) => Promise<ApnsTransportResponse>;
+
+// One session per host, kept across sends. The entry tracks in-flight sends so
+// errors can be routed to them and the socket is only unref'd when nothing is
+// happening: an active send holds the event loop alive while it waits.
+type PoolEntry = {
+  session: http2.ClientHttp2Session;
+  idleTimer: NodeJS.Timeout;
+  inflight: number;
+  // Reject hooks of every send currently running on this session.
+  rejects: Set<(error: unknown) => void>;
+};
+
+const pool = new Map<string, PoolEntry>();
+
+// Counted so tests can wait until an eviction is actually processed.
+export function apnsSessionCountForTests(): number {
+  return pool.size;
+}
+
+export function clearApnsSessionPoolForTests(): void {
+  for (const [, entry] of pool) {
+    clearTimeout(entry.idleTimer);
+    entry.session.destroy();
+    for (const reject of entry.rejects) {
+      reject(new Error("Apple push session pool cleared."));
+    }
+    entry.rejects.clear();
+  }
+  pool.clear();
+}
+
+function dropEntry(key: string, entry: PoolEntry): void {
+  if (pool.get(key) === entry) {
+    pool.delete(key);
+  }
+  clearTimeout(entry.idleTimer);
+  entry.session.unref();
+}
+
+function rejectAll(entry: PoolEntry, error: unknown): void {
+  for (const reject of entry.rejects) {
+    reject(error);
+  }
+  entry.rejects.clear();
+}
+
+// Idle timer: a pooled session no send used for 5 minutes is closed. Unref'd,
+// like the socket: nothing here may keep the process alive on its own.
+function restartIdleTimer(key: string, entry: PoolEntry): void {
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = setTimeout(() => {
+    if (pool.get(key) === entry) {
+      entry.session.close();
+    }
+  }, SESSION_IDLE_CLOSE_MS);
+  entry.idleTimer.unref();
+}
+
+function acquireSession(key: string): PoolEntry {
+  const existing = pool.get(key);
+  if (existing && !existing.session.closed && !existing.session.destroyed) {
+    existing.inflight += 1;
+    existing.session.ref();
+    restartIdleTimer(key, existing);
+    return existing;
+  }
+  if (existing) {
+    // Torn down by an earlier error or close; drop the stale record first.
+    dropEntry(key, existing);
+  }
+  const session = http2.connect(key);
+  const entry: PoolEntry = {
+    session,
+    idleTimer: setTimeout(() => {}, 0),
+    inflight: 1,
+    rejects: new Set(),
+  };
+  // A send is already using this session: hold the loop while it waits. The
+  // unref in releaseSession puts the socket back to idle-never-keeps-the-
+  // process-alive once nothing is in flight.
+  session.ref();
+  restartIdleTimer(key, entry);
+  const evict = (error: unknown, destroy: boolean) => {
+    dropEntry(key, entry);
+    if (error !== undefined) {
+      // Sends on a dead session cannot succeed; settle them now. Settled
+      // sends ignore this through their own guards.
+      rejectAll(entry, error);
+    }
+    if (destroy) {
+      session.destroy();
+    }
+  };
+  session.on("goaway", () => {
+    // The server told us it will not take new streams; the next send
+    // reconnects. The evicted session is destroyed outright rather than
+    // closed gracefully — a graceful close waits on the server, which would
+    // deadlock a server that is closing at the same time.
+    evict(undefined, true);
+  });
+  session.on("error", (error) => {
+    evict(error, true);
+  });
+  session.on("close", () => {
+    evict(undefined, false);
+  });
+  pool.set(key, entry);
+  return entry;
+}
+
+// Bookkeeping when one send finishes on a pooled session: once nothing is in
+// flight the socket goes back to unref'd so an idle pool never holds the loop.
+function releaseSession(key: string, entry: PoolEntry): void {
+  if (pool.get(key) !== entry) {
+    return;
+  }
+  entry.inflight = Math.max(0, entry.inflight - 1);
+  restartIdleTimer(key, entry);
+  if (entry.inflight === 0) {
+    entry.session.unref();
+  }
+}
 
 let transport: ApnsTransport = sendOverHttp2;
 
@@ -96,30 +225,65 @@ function reasonFrom(body: string): string | undefined {
   }
 }
 
-function sendOverHttp2(request: ApnsTransportRequest): Promise<ApnsTransportResponse> {
+// The real transport: one stream per send over the pooled session. Never
+// tears the session down for a single slow stream — the timeout cancels only
+// that stream — so a stalled Apple response cannot cost the next send a
+// reconnect. Exported for transport-level tests; treat the `insecure` flag in
+// the request as test-only.
+export function sendOverHttp2(request: ApnsTransportRequest): Promise<ApnsTransportResponse> {
   return new Promise<ApnsTransportResponse>((resolve, reject) => {
     let settled = false;
-    const settle = (handler: () => void) => {
-      clearTimeout(timer);
-      session.close();
+    let timer: NodeJS.Timeout | null = null;
+    let stream: http2.ClientHttp2Stream | null = null;
+    let entry: PoolEntry | null = null;
+    const key = `${request.insecure ? "http" : "https"}://${request.host}`;
+
+    const rejectFromSession = (error: unknown) => fail(error);
+
+    // Checks the guard first, so a late event after settling re-enters nothing:
+    // no second rejection, no double cleanup.
+    const settle = (finish: () => void) => {
       if (settled) {
         return;
       }
       settled = true;
-      handler();
+      if (entry) {
+        entry.rejects.delete(rejectFromSession);
+        releaseSession(key, entry);
+      }
+      if (timer) {
+        clearTimeout(timer);
+      }
+      finish();
     };
+
     const fail = (error: unknown) => settle(() => reject(error));
     const succeed = (response: ApnsTransportResponse) => settle(() => resolve(response));
-    const session = http2.connect(`https://${request.host}`);
-    // Apple can stall instead of erroring; dropping the session keeps a hung
-    // send bounded the same way the web push timeout does.
-    const timer = setTimeout(() => fail(new Error("Apple push timed out.")), request.timeoutMs);
-    session.on("error", fail);
-    const stream = session.request({
-      ":method": "POST",
-      ...request.headers,
-      ":path": request.path,
-    } as OutgoingHttpHeaders);
+
+    try {
+      entry = acquireSession(key);
+      entry.rejects.add(rejectFromSession);
+    } catch (error) {
+      // connect() itself failing is as bad as any transport failure.
+      fail(error);
+      return;
+    }
+    try {
+      stream = entry.session.request({
+        ":method": "POST",
+        ...request.headers,
+        ":path": request.path,
+      } as OutgoingHttpHeaders);
+    } catch (error) {
+      // Request construction (a torn-down session, for instance) fails the
+      // send through the same path; the session's own listeners handle cleanup.
+      fail(error);
+      return;
+    }
+    timer = setTimeout(() => {
+      stream?.close(http2.constants.NGHTTP2_CANCEL);
+      fail(new Error("Apple push timed out."));
+    }, request.timeoutMs);
     stream.setEncoding("utf8");
     let status = 0;
     let body = "";
@@ -141,6 +305,7 @@ function sendOverHttp2(request: ApnsTransportRequest): Promise<ApnsTransportResp
 async function handleResponse(
   response: ApnsTransportResponse,
   target: AppleTarget,
+  usedJwt: string,
 ): Promise<PushOutcome> {
   const reason = reasonFrom(response.body);
   if (response.status === 200) {
@@ -154,8 +319,12 @@ async function handleResponse(
     return "removed";
   }
   if (response.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken")) {
-    // The signing token itself died; drop it so the next send mints a fresh one.
-    cachedProviderToken = null;
+    // Only drop the cache while it still names the token this request signed
+    // with: a fresher send may already have minted a new one in the meantime,
+    // and throwing that one away would force a needless re-sign.
+    if (cachedProviderToken?.jwt === usedJwt) {
+      cachedProviderToken = null;
+    }
   }
   return "failed";
 }
@@ -165,7 +334,13 @@ export async function sendApplePush(
   message: PushMessage,
   options?: PushSendOptions,
 ): Promise<PushOutcome> {
-  const ttlSeconds = options?.ttlSeconds ?? PUSH_TTL_SECONDS;
+  // Apple reads 0 as "deliver now or drop it"; a negative or fractional ttl is
+  // garbage and falls back to the default instead of a weird header.
+  const rawTtl = options?.ttlSeconds;
+  const ttlSeconds =
+    typeof rawTtl === "number" && Number.isInteger(rawTtl) && rawTtl >= 0
+      ? rawTtl
+      : PUSH_TTL_SECONDS;
   try {
     const config = env.apns;
     if (!config) {
@@ -182,7 +357,10 @@ export async function sendApplePush(
         "apns-topic": config.bundleId,
         "apns-push-type": "alert",
         "apns-priority": "10",
-        "apns-expiration": String(Math.floor(nowMs / 1000) + ttlSeconds),
+        // Apple reads a literal 0 as "deliver now or drop it"; any other ttl
+        // is an expiry that many seconds past sending.
+        "apns-expiration":
+          ttlSeconds === 0 ? "0" : String(Math.floor(nowMs / 1000) + ttlSeconds),
       },
       body: JSON.stringify({
         aps: { alert: { title: message.title, body: message.body }, sound: "default" },
@@ -190,7 +368,7 @@ export async function sendApplePush(
       }),
       timeoutMs: PUSH_TIMEOUT_MS,
     });
-    return await handleResponse(response, target);
+    return await handleResponse(response, target, jwt);
   } catch (error) {
     // Transport trouble can echo request details, so the log stays one fixed
     // line that never carries the token, the signed JWT, or the key. Database

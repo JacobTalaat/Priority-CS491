@@ -302,7 +302,9 @@ export function readEnv(source: EnvSource): Env {
         teamId: teamId!,
         privateKeyPem: requireApnsPem("APNS_PRIVATE_KEY", privateKey!),
         bundleId: bundleId!,
-        environment: (rawEnvironment ?? "sandbox") as "sandbox" | "production",
+        // `||` rather than `??`: the empty string .env.example ships should
+        // mean "default", not a malformed answer.
+        environment: (rawEnvironment || "sandbox") as "sandbox" | "production",
       };
     },
   };

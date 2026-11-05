@@ -7,7 +7,9 @@ const mocks = vi.hoisted(() => ({
   mockDeviceFindMany: vi.fn(),
   mockDeviceDeleteMany: vi.fn(),
   mockSendApplePush: vi.fn(),
-  envMock: { apns: null as unknown },
+  mockPushFindMany: vi.fn(),
+  mockSendPush: vi.fn(),
+  envMock: {} as Record<string, unknown>,
 }));
 
 vi.mock("@/lib/supabase", () => ({
@@ -22,6 +24,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: mocks.mockUserFindUnique },
     deviceToken: { findMany: mocks.mockDeviceFindMany, deleteMany: mocks.mockDeviceDeleteMany },
+    pushSubscription: { findMany: mocks.mockPushFindMany },
   },
 }));
 
@@ -29,7 +32,12 @@ vi.mock("@/lib/apple-push", () => ({
   sendApplePush: mocks.mockSendApplePush,
 }));
 
+vi.mock("@/lib/web-push", () => ({
+  sendPush: mocks.mockSendPush,
+}));
+
 import { POST } from "./route";
+import { POST as pushTestPost } from "@/app/api/push/test/route";
 
 const APNS_CONFIG = {
   keyId: "KEY1234567",
@@ -51,10 +59,40 @@ function device(id: string) {
   return { id, token: `${id}-token`.padEnd(64, "0") };
 }
 
+function webSubscription(index: string) {
+  return { id: index, endpoint: `https://push.example/${index}`, p256dh: "k", auth: "a" };
+}
+
+function pushTestRequest() {
+  return new Request("http://localhost/api/push/test", {
+    method: "POST",
+    headers: { Authorization: "Bearer app-token" },
+  });
+}
+
+// env.apns is a getter on the real object, so the mock switches between a
+// plain value and a throwing getter through defineProperty.
+function setApns(value: unknown): void {
+  Object.defineProperty(mocks.envMock, "apns", {
+    value,
+    configurable: true,
+    writable: true,
+  });
+}
+
+function breakApnsAndThrow(message: string): void {
+  Object.defineProperty(mocks.envMock, "apns", {
+    get() {
+      throw new Error(message);
+    },
+    configurable: true,
+  });
+}
+
 describe("POST /api/devices/test", () => {
   beforeEach(() => {
     resetTestSendLimitForTests();
-    mocks.envMock.apns = APNS_CONFIG;
+    setApns(APNS_CONFIG);
     mocks.mockVerifyAccessToken.mockReset().mockResolvedValue({
       authUserId: "auth-user-1",
       email: "student@example.com",
@@ -65,6 +103,8 @@ describe("POST /api/devices/test", () => {
     mocks.mockDeviceFindMany.mockReset().mockResolvedValue([]);
     mocks.mockDeviceDeleteMany.mockReset().mockResolvedValue({ count: 1 });
     mocks.mockSendApplePush.mockReset().mockResolvedValue("sent");
+    mocks.mockPushFindMany.mockReset().mockResolvedValue([]);
+    mocks.mockSendPush.mockReset().mockResolvedValue("sent");
   });
 
   it("returns 401 without a bearer token and sends nothing", async () => {
@@ -76,7 +116,7 @@ describe("POST /api/devices/test", () => {
   });
 
   it("returns 503 and refunds the slot when Apple push is not configured", async () => {
-    mocks.envMock.apns = null;
+    setApns(null);
     const res = await POST(request());
     expect(res.status).toBe(503);
     await expect(res.json()).resolves.toEqual({
@@ -87,9 +127,58 @@ describe("POST /api/devices/test", () => {
     for (let index = 0; index < MAX_TEST_SENDS; index += 1) {
       expect((await POST(request())).status).toBe(503);
     }
-    mocks.envMock.apns = APNS_CONFIG;
+    setApns(APNS_CONFIG);
     mocks.mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
     expect((await POST(request())).status).toBe(200);
+  });
+
+  it("a throwing apns getter is a refunded 500", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    breakApnsAndThrow("Boolean test for the answer");
+    const res = await POST(request());
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({
+      error: "Couldn't send a test notification right now.",
+    });
+    expect(mocks.mockDeviceFindMany).not.toHaveBeenCalled();
+    expect(mocks.mockSendApplePush).not.toHaveBeenCalled();
+    // The slot was given back, so a full budget remains.
+    setApns(APNS_CONFIG);
+    mocks.mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
+    for (let index = 0; index < MAX_TEST_SENDS; index += 1) {
+      expect((await POST(request())).status).toBe(200);
+    }
+    expect((await POST(request())).status).toBe(429);
+    errorSpy.mockRestore();
+  });
+
+  it("a device lookup that rejects is a refunded 500", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.mockDeviceFindMany.mockRejectedValue(new Error("db unreachable"));
+    const res = await POST(request());
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toEqual({
+      error: "Couldn't send a test notification right now.",
+    });
+    expect(mocks.mockSendApplePush).not.toHaveBeenCalled();
+    mocks.mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
+    for (let index = 0; index < MAX_TEST_SENDS; index += 1) {
+      expect((await POST(request())).status).toBe(200);
+    }
+    expect((await POST(request())).status).toBe(429);
+    errorSpy.mockRestore();
+  });
+
+  it("shares the test budget with POST /api/push/test", async () => {
+    mocks.mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
+    mocks.mockPushFindMany.mockResolvedValue([webSubscription("sub-1")]);
+    expect((await pushTestPost(pushTestRequest())).status).toBe(200);
+    expect((await POST(request())).status).toBe(200);
+    expect((await pushTestPost(pushTestRequest())).status).toBe(200);
+    const res = await POST(request());
+    expect(res.status).toBe(429);
+    expect(mocks.mockSendApplePush).toHaveBeenCalledTimes(1);
+    expect(mocks.mockSendPush).toHaveBeenCalledTimes(2);
   });
 
   it("scopes the lookup to the caller's devices, newest first", async () => {
