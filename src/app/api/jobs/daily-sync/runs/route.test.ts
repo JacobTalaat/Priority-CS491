@@ -39,7 +39,7 @@ function requestWithHeader(header: string | null) {
   return new Request("http://localhost/api/jobs/daily-sync/runs", { method: "GET", headers });
 }
 
-function runRow(id: string, day: string, failed: number, alertedAt: Date | null = null) {
+function runRow(id: string, day: string, failed: number, alertedAt: Date | null = null, crashAlertedAt: Date | null = null) {
   return {
     id,
     day,
@@ -50,6 +50,7 @@ function runRow(id: string, day: string, failed: number, alertedAt: Date | null 
     usersFailed: failed,
     gradesPosted: 4,
     alertedAt,
+    crashAlertedAt,
   };
 }
 
@@ -86,6 +87,7 @@ describe("GET /api/jobs/daily-sync/runs", () => {
           gradesPosted: 4,
           failuresByKind: {},
           alertedAt: null,
+          crashAlertedAt: null,
         },
         {
           runId: "run-1",
@@ -98,6 +100,7 @@ describe("GET /api/jobs/daily-sync/runs", () => {
           gradesPosted: 4,
           failuresByKind: { unauthorized: 1 },
           alertedAt: "2026-10-22T07:03:00.000Z",
+          crashAlertedAt: null,
         },
       ],
     });

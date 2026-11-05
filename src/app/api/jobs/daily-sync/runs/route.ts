@@ -37,6 +37,7 @@ export async function GET(request: Request) {
       gradesPosted: run.gradesPosted,
       failuresByKind: failuresByRun.get(run.id) ?? {},
       alertedAt: run.alertedAt,
+      crashAlertedAt: run.crashAlertedAt,
     })),
   });
 }

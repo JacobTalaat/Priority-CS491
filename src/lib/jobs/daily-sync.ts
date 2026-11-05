@@ -2,9 +2,11 @@ import { CalendarFeedError } from "@/lib/calendar-feed";
 import { CanvasError } from "@/lib/canvas";
 import { deliverGradePostedNotifications } from "@/lib/grade-posted-notify";
 import { acquireSyncLock, releaseSyncLock, syncUser } from "@/lib/import/sync";
+import { dayInNewYork } from "@/lib/jobs/day";
 import { alertFinishedRun } from "@/lib/jobs/sync-alerts";
 import { prisma } from "@/lib/prisma";
 
+export { dayInNewYork };
 // A serverless tick runs under a hard per-request time limit, so it stops
 // STARTING new users once this much of the tick is spent; every user it did
 // start is awaited to completion. The next tick resumes with the rest.
@@ -13,8 +15,6 @@ export const TICK_BUDGET_MS = 40_000;
 // An attempt left unfinished for longer than this is one whose process was
 // killed; the next tick reaps it as a timeout instead of retrying the user.
 const STALE_ATTEMPT_MS = 5 * 60_000;
-
-const TIME_ZONE = "America/New_York";
 
 type FailureKind = "unauthorized" | "network" | "http" | "timeout" | "other";
 
@@ -38,15 +38,6 @@ export type TickResult = {
   gradesPosted: number;
   finished: boolean;
 };
-
-export function dayInNewYork(instant: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(instant);
-}
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
@@ -198,7 +189,13 @@ export async function runDailyTick(now: () => Date = () => new Date()): Promise<
   }
 
   const remaining = owed.length - attemptedThisTick;
-  const finished = remaining === 0;
+  // Nothing owed plus nothing unfinished anywhere: another tick may still hold
+  // an attempt in flight, and finalizing over it would under-report forever.
+  const inFlight =
+    remaining === 0
+      ? await prisma.syncAttempt.count({ where: { runId: run.id, finishedAt: null } })
+      : 0;
+  const finished = remaining === 0 && inFlight === 0;
   const counters = finished
     ? await prisma.syncRun.update({
         where: { id: run.id },
