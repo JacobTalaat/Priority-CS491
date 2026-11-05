@@ -275,7 +275,7 @@ curl -i http://localhost:3000/api/notifications/preferences \
 
 **Response**
 
-`200` — the saved preferences. `notifyTonight` controls the "Tonight" nudge, `notifyGradePosted` the "Grade posted" message, and `notifyDueTomorrow` the "Due tomorrow" message. `nightlyReminderTime` is a zero-padded `HH:MM` string used by the nightly reminder job:
+`200` — the saved preferences. `notifyTonight` controls the "Tonight" nudge, `notifyGradePosted` the "Grade posted" message, and `notifyDueTomorrow` the "Due tomorrow" message; each is delivered on one channel per student as described under "Notification delivery: one channel per student". `nightlyReminderTime` is a zero-padded `HH:MM` string used by the nightly reminder job:
 
 ```json
 {
@@ -353,6 +353,10 @@ curl -i -X PATCH http://localhost:3000/api/notifications/preferences \
   "error": "Unauthorized"
 }
 ```
+
+### Notification delivery: one channel per student
+
+Every automatic notification — the "Tonight" and "Due tomorrow" nightly reminders and the "Grade posted" message — reaches a student on exactly one channel. Apple push comes first: when the server has Apple push configured and the student has at least one registered device, the message goes to all of their registered devices (an iPhone and an iPad both get it; that still counts as one channel) and their web subscriptions receive nothing. The website is only the fallback: it is used when Apple push is not configured on the server, when the student has no registered device, or when in the same send every registered device turned out to be gone (Apple reported each token dead, so the rows were removed and no Apple send could still arrive). A transient Apple failure never falls back to the website, because a timed-out push may still be delivered — a duplicate push is worse than a missed one, so that message is simply lost for that student. The test routes `POST /api/push/test` and `POST /api/devices/test` are explicit checks of one channel and always send to their own channel only. See `POST /api/push/subscriptions` and `POST /api/devices` for how each channel is registered.
 
 ### `GET /api/push/public-key`
 
@@ -974,7 +978,7 @@ curl -i -X POST http://localhost:3000/api/canvas/sync \
 
 **Response**
 
-`200` — the import completed; every count is the number of records written for that stage, and `gradesPosted` is the number of newly Canvas-posted grades detected during this sync (scores that went from absent to a number, recorded once per assignment in `GradePostedEvent`). After the sync finishes, a "Grade posted" web push goes to every saved browser subscription for each grade detected in the last 12 hours, at most 3 per sync, once per grade; turning `notifyGradePosted` off discards the pending grades. A push failure never changes this response:
+`200` — the import completed; every count is the number of records written for that stage, and `gradesPosted` is the number of newly Canvas-posted grades detected during this sync (scores that went from absent to a number, recorded once per assignment in `GradePostedEvent`). After the sync finishes, a "Grade posted" push goes out for each grade detected in the last 12 hours, at most 3 per sync, once per grade, delivered on one channel per student as described under "Notification delivery: one channel per student" above (with no registered device and no Apple push configuration this is the saved browser subscriptions); turning `notifyGradePosted` off discards the pending grades. A push failure never changes this response:
 
 ```json
 {
@@ -1887,7 +1891,7 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 
 Runs one tick of the daily Canvas sync job. Every call counts: the job is a resumable tick rather than one long run, so a scheduler should call this every 15 minutes until the response reports `finished: true`. The tick syncs connected users (a stored Canvas token or a saved calendar feed) who have not been attempted yet in the current America/New_York calendar day, one at a time, and stops starting new users once 40 seconds of the tick are spent; every user it did start is awaited to completion. The per-day `SyncRun` is created by the first tick and later ticks add to its counters; the tick that finds nobody left sets `finishedAt`.
 
-Before each user is synced, the tick tries to take that account's sync lock. A student mid "Sync now" is recorded as `skipped-locked` for the day and never retried today, without counting as a failure. An attempt that stayed unfinished for more than 5 minutes (its process was killed) is reaped by the next tick as a timeout failure. Failures are recorded in `SyncFailure` with a fixed message per kind (`unauthorized`, `network`, `http`, `timeout`, `other`) that never contains raw error text, and each failed user also logs one fixed console line. After a successful sync, a "Grade posted" web push goes out for each grade detected in the last 12 hours (at most 3 per sync, once per grade) as described under `POST /api/canvas/sync`; turning `notifyGradePosted` off discards the pending grades.
+Before each user is synced, the tick tries to take that account's sync lock. A student mid "Sync now" is recorded as `skipped-locked` for the day and never retried today, without counting as a failure. An attempt that stayed unfinished for more than 5 minutes (its process was killed) is reaped by the next tick as a timeout failure. Failures are recorded in `SyncFailure` with a fixed message per kind (`unauthorized`, `network`, `http`, `timeout`, `other`) that never contains raw error text, and each failed user also logs one fixed console line. After a successful sync, a "Grade posted" push goes out for each grade detected in the last 12 hours (at most 3 per sync, once per grade) as described under `POST /api/canvas/sync`, delivered on one channel per student; turning `notifyGradePosted` off discards the pending grades.
 
 This route is protected by a shared secret rather than an app session so any scheduler can call it. Send `Authorization: Bearer <CRON_SECRET>`. See `.env.example` for three ways to schedule the call (Vercel Cron, a crontab line with curl, or a GitHub Actions schedule).
 
@@ -2060,7 +2064,7 @@ Runs one tick of the nightly reminders job: the "Tonight" and "Due tomorrow" pus
 
 Each reminder is tied to a scheduled occurrence: the instant in America/New_York when wall clock `HH:MM` struck (today's if it is past, otherwise yesterday's), so a 23:45 reminder seen by the 00:05 tick is still delivered, keyed to the previous New York day, with the messages computed as of that evening — "due tomorrow" then means the day after the evening the student asked about. A reminder that falls inside the spring-forward gap (like 02:30) counts as one wall-hour later; a fall-back repeat counts as its first pass. Lateness is measured in real minutes since the occurrence instant: more than 3 hours old (the scheduler was down) the day is claimed but nothing is sent.
 
-A candidate is a student with at least one push subscription and the `notifyTonight` or `notifyDueTomorrow` preference on. Before anything is sent the tick claims the night by creating the `NightlyDelivery` row, so delivery is at-most-once even when two ticks overlap — and that one row claims the whole night's bundle, so a crash between the "Tonight" push and the "Due tomorrow" push loses the second message by design. The messages come from the same wording as the today list, ranked by the same engine, with duplicate suppression between the two messages (see the messages under `POST /api/notifications/preferences`), and each push is sent with a 2-hour expiry, so it expires 2 hours after it is sent. A message counts as delivered only when at least one of the student's subscriptions responded; a claimed student whose sends all failed is flagged in the delivery row and never retried tonight. One failed student never stops the rest, and a claimed student is never retried that night.
+A candidate is a student with at least one push subscription and the `notifyTonight` or `notifyDueTomorrow` preference on. Before anything is sent the tick claims the night by creating the `NightlyDelivery` row, so delivery is at-most-once even when two ticks overlap — and that one row claims the whole night's bundle, so a crash between the "Tonight" push and the "Due tomorrow" push loses the second message by design. The messages come from the same wording as the today list, ranked by the same engine, with duplicate suppression between the two messages (see the messages under `POST /api/notifications/preferences`), and each push is sent with a 2-hour expiry, so it expires 2 hours after it is sent. A message counts as delivered only when at least one of the student's devices on the chosen channel responded — each message goes to one channel per student, Apple push first with the website as fallback, as described under "Notification delivery: one channel per student"; a claimed student whose sends all failed is flagged in the delivery row and never retried tonight. One failed student never stops the rest, and a claimed student is never retried that night.
 
 This route is protected by the same shared secret as the daily sync. Send `Authorization: Bearer <CRON_SECRET>`. See `.env.example` for scheduling examples.
 
