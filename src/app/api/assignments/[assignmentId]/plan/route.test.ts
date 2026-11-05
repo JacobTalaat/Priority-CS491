@@ -7,6 +7,8 @@ const {
   mockPlanAssignment,
   mockPlanFindUnique,
   mockPlanUpsert,
+  mockReserveDailyUse,
+  mockRefundDailyUse,
 } = vi.hoisted(() => ({
   mockVerifyAccessToken: vi.fn(),
   mockUserFindUnique: vi.fn(),
@@ -14,6 +16,8 @@ const {
   mockPlanAssignment: vi.fn(),
   mockPlanFindUnique: vi.fn(),
   mockPlanUpsert: vi.fn(),
+  mockReserveDailyUse: vi.fn(),
+  mockRefundDailyUse: vi.fn(),
 }));
 
 // The plan row the mocked database holds, shared by the cache read, the
@@ -38,6 +42,34 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/plan-steps", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/plan-steps")>();
   return { ...actual, planAssignment: mockPlanAssignment };
+});
+
+vi.mock("@/lib/ai-daily-limit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai-daily-limit")>();
+  // dailyUseClaim closes over the original reserve/refund bindings, so the
+  // claim is rebuilt here over the mocked primitives.
+  return {
+    ...actual,
+    reserveDailyUse: mockReserveDailyUse,
+    refundDailyUse: mockRefundDailyUse,
+    dailyUseClaim: (userId: string, feature: "ask" | "plan") => {
+      let day: string | null = null;
+      return {
+        reserve: async () => {
+          const reserve = await mockReserveDailyUse(userId, feature);
+          if (reserve.allowed) {
+            day = reserve.day;
+          }
+          return reserve;
+        },
+        refund: async () => {
+          if (day !== null) {
+            await mockRefundDailyUse(userId, feature, day);
+          }
+        },
+      };
+    },
+  };
 });
 
 import { GET, POST } from "./route";
@@ -126,7 +158,80 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
       store.row = existing ? { ...existing, ...update } : { ...create };
       return store.row;
     });
+    mockReserveDailyUse.mockReset().mockResolvedValue({ allowed: true, day: "2026-11-05" });
+    mockRefundDailyUse.mockReset().mockResolvedValue(undefined);
     store.row = null;
+  });
+
+  it("reserves one plan use before the AI is asked, and nothing else", async () => {
+    const response = await POST(postRequest(), context);
+    expect(response.status).toBe(200);
+    expect(mockReserveDailyUse).toHaveBeenCalledTimes(1);
+    expect(mockReserveDailyUse).toHaveBeenCalledWith("user-1", "plan");
+    // The reservation lands between the cache read and the AI call.
+    expect(mockReserveDailyUse.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPlanAssignment.mock.invocationCallOrder[0],
+    );
+    expect(mockRefundDailyUse).not.toHaveBeenCalled();
+  });
+
+  it("a cache hit never reserves, not even when only tonight's hours change", async () => {
+    await POST(postRequest(), context);
+    expect(mockReserveDailyUse).toHaveBeenCalledTimes(1);
+    mockReserveDailyUse.mockClear();
+
+    const second = await POST(postRequest(), context);
+    expect(second.status).toBe(200);
+    const third = await POST(postRequest({ hoursAvailable: 4 }), context);
+    expect(third.status).toBe(200);
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 429 with the day's limit, the clear message, and Retry-After, and never calls the AI", async () => {
+    mockReserveDailyUse.mockResolvedValue({ allowed: false, limit: 20, retryAfterSeconds: 900 });
+    const response = await POST(postRequest(), context);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("900");
+    await expect(response.json()).resolves.toEqual({
+      error: "You've used today's 20 Plan tonight plans. You can plan more after midnight.",
+      limit: 20,
+    });
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+    expect(mockRefundDailyUse).not.toHaveBeenCalled();
+  });
+
+  it("a failed AI call refunds the reserved use, for a cap miss and an upstream failure alike", async () => {
+    mockPlanAssignment.mockResolvedValue({
+      ok: false,
+      error:
+        "Priority's AI budget for this month is used up, so it couldn't plan this assignment. Try again next month.",
+      capReached: true,
+    });
+    const capped = await POST(postRequest(), context);
+    expect(capped.status).toBe(503);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(1);
+    expect(mockRefundDailyUse).toHaveBeenLastCalledWith("user-1", "plan", "2026-11-05");
+
+    mockPlanAssignment.mockResolvedValue({
+      ok: false,
+      error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+      capReached: false,
+    });
+    const failed = await POST(postRequest(), context);
+    expect(failed.status).toBe(502);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(2);
+  });
+
+  it("never consumes a use for an invalid body, a foreign assignment, or a missing session", async () => {
+    await POST(postRequest([1, 2]), context);
+    await POST(postRequest({ hoursAvailable: 0 }), context);
+    mockAssignmentFindFirst.mockResolvedValue(null);
+    await POST(postRequest(), context);
+    await POST(postRequest(undefined, false), context);
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
   });
 
   it("plans the authenticated student's assignment found through a current course, uncached on first call", async () => {
@@ -355,7 +460,22 @@ describe("GET /api/assignments/[assignmentId]/plan", () => {
     mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
     mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
     mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
+    mockReserveDailyUse.mockReset().mockResolvedValue({ allowed: true, day: "2026-11-05" });
+    mockRefundDailyUse.mockReset().mockResolvedValue(undefined);
     store.row = null;
+  });
+
+  it("never consumes a plan use, saved plan or not", async () => {
+    await GET(getRequest(), context);
+    store.row = {
+      assignmentId: "assignment-1",
+      userId: "user-1",
+      steps: STEPS,
+      totalMinutes: 80,
+      inputHash: "abc",
+    };
+    await GET(getRequest(), context);
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
   });
 
   it("returns the saved full plan", async () => {

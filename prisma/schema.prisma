@@ -46,6 +46,7 @@ model User {
   syncFailures      SyncFailure[]
   nightlyDeliveries NightlyDelivery[]
   assignmentPlans   AssignmentPlan[]
+  aiDailyQuotas     AiDailyQuota[]
 }
 
 model Course {
@@ -195,6 +196,21 @@ model AiUsageDay {
   updatedAt    DateTime @updatedAt
 
   @@id([day, feature, userId])
+}
+
+// Per-student daily AI budget: one row per student per New York day per feature,
+// counted up with an atomic guard before each provider call. The day follows
+// the campus clock (America/New_York), so the limit resets at midnight there.
+model AiDailyQuota {
+  userId    String
+  day       String   // YYYY-MM-DD, America/New_York
+  feature   String   // "ask" | "plan"
+  used      Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day, feature])
 }
 
 // Per-student state of a to-do item: done until undone, or skipped for one

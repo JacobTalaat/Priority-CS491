@@ -2,14 +2,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Prisma } from "@/generated/prisma/client";
 
-const { mockVerifyAccessToken, mockUserFindUnique, mockCourseFindFirst, mockAnswerQuestion, mockAskLogCreate } =
-  vi.hoisted(() => ({
-    mockVerifyAccessToken: vi.fn(),
-    mockUserFindUnique: vi.fn(),
-    mockCourseFindFirst: vi.fn(),
-    mockAnswerQuestion: vi.fn(),
-    mockAskLogCreate: vi.fn(),
-  }));
+const {
+  mockVerifyAccessToken,
+  mockUserFindUnique,
+  mockCourseFindFirst,
+  mockAnswerQuestion,
+  mockAskLogCreate,
+  mockReserveDailyUse,
+  mockRefundDailyUse,
+} = vi.hoisted(() => ({
+  mockVerifyAccessToken: vi.fn(),
+  mockUserFindUnique: vi.fn(),
+  mockCourseFindFirst: vi.fn(),
+  mockAnswerQuestion: vi.fn(),
+  mockAskLogCreate: vi.fn(),
+  mockReserveDailyUse: vi.fn(),
+  mockRefundDailyUse: vi.fn(),
+}));
 
 vi.mock("@/lib/supabase", () => ({
   verifyAccessToken: mockVerifyAccessToken,
@@ -25,6 +34,12 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/ask-classes", () => ({
   answerQuestion: mockAnswerQuestion,
+}));
+
+vi.mock("@/lib/ai-daily-limit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ai-daily-limit")>()),
+  reserveDailyUse: mockReserveDailyUse,
+  refundDailyUse: mockRefundDailyUse,
 }));
 
 import { POST } from "./route";
@@ -70,6 +85,78 @@ describe("POST /api/ask", () => {
     mockCourseFindFirst.mockReset().mockResolvedValue({ id: "course-2" });
     mockAnswerQuestion.mockReset().mockResolvedValue(ANSWER);
     mockAskLogCreate.mockReset().mockResolvedValue({});
+    mockReserveDailyUse.mockReset().mockResolvedValue({ allowed: true, day: "2026-11-05" });
+    mockRefundDailyUse.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("reserves one ask use in the student's day before answering", async () => {
+    const response = await POST(request({ question: "when is homework 3 due" }));
+    expect(response.status).toBe(200);
+    expect(mockReserveDailyUse).toHaveBeenCalledWith("user-1", "ask");
+    // The reservation precedes the AI call, so an overdue limit is enforced
+    // before the provider is asked for anything.
+    expect(mockReserveDailyUse.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAnswerQuestion.mock.invocationCallOrder[0],
+    );
+    expect(mockRefundDailyUse).not.toHaveBeenCalled();
+  });
+
+  it("answers 429 with the day's limit, the clear message, and Retry-After, costing no AI call", async () => {
+    mockReserveDailyUse.mockResolvedValue({ allowed: false, limit: 30, retryAfterSeconds: 7200 });
+    const response = await POST(request({ question: "why" }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("7200");
+    await expect(response.json()).resolves.toEqual({
+      error: "You've used today's 30 Ask my classes questions. You can ask again after midnight.",
+      limit: 30,
+    });
+    expect(mockAnswerQuestion).not.toHaveBeenCalled();
+    expect(mockAskLogCreate).not.toHaveBeenCalled();
+    expect(mockRefundDailyUse).not.toHaveBeenCalled();
+  });
+
+  it("never consumes a use for an invalid body because the reserve runs after validation", async () => {
+    await POST(request({}));
+    await POST(request({ question: 7 }));
+    await POST(request({ question: "why", courseId: 9 }));
+    await POST(request("not json" as unknown as { question: string }));
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
+    expect(mockAnswerQuestion).not.toHaveBeenCalled();
+  });
+
+  it("never consumes a use when the course is not one of the student's current courses", async () => {
+    mockCourseFindFirst.mockResolvedValue(null);
+    const response = await POST(request({ question: "why", courseId: "course-9" }));
+    expect(response.status).toBe(404);
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
+  });
+
+  it("refunds the use when the answer failed, hit the cap, or was invalid, and not when it was found or not-found", async () => {
+    mockAnswerQuestion.mockResolvedValue({ ok: false, reason: "cap-reached" });
+    const capped = await POST(request({ question: "why" }));
+    expect(capped.status).toBe(503);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(1);
+    expect(mockRefundDailyUse).toHaveBeenLastCalledWith("user-1", "ask", "2026-11-05");
+
+    mockAnswerQuestion.mockResolvedValue({ ok: false, reason: "failed" });
+    const failed = await POST(request({ question: "why" }));
+    expect(failed.status).toBe(502);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(2);
+
+    mockAnswerQuestion.mockResolvedValue({ ok: false, reason: "invalid-question" });
+    const invalid = await POST(request({ question: "   " }));
+    expect(invalid.status).toBe(400);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(3);
+
+    mockAnswerQuestion.mockResolvedValue({ ok: true, found: false });
+    const notFound = await POST(request({ question: "why" }));
+    expect(notFound.status).toBe(200);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(3);
+
+    mockAnswerQuestion.mockResolvedValue(ANSWER);
+    const found = await POST(request({ question: "why" }));
+    expect(found.status).toBe(200);
+    expect(mockRefundDailyUse).toHaveBeenCalledTimes(3);
   });
 
   it("answers with server-built sources for the authenticated student", async () => {

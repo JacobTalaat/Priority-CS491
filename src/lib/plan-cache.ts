@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import type { DailyReserve } from "@/lib/ai-daily-limit";
 import {
   PLAN_MAX_STEPS,
   PLAN_MAX_STEP_MINUTES,
@@ -20,10 +21,18 @@ const PLAN_CACHE_VERSION = 1;
 export type PlanStepList = PlanStep[];
 
 // Everything the POST route needs to answer, plus whether the answer came from
-// the cache or a fresh AI call.
+// the cache or a fresh AI call. A daily-limit refusal fires only on the path
+// that would have called the AI, so a cached plan is never counted against
+// the quota.
 export type CachedPlanResult =
   | { ok: true; steps: PlanStepList; totalMinutes: number; cached: boolean }
-  | { ok: false; error: string; capReached: boolean };
+  | { ok: false; error: string; capReached: boolean }
+  | { ok: false; dailyLimitReached: true; limit: number; retryAfterSeconds: number };
+
+// Called once by the single-flight leader on a cache miss, right before the
+// provider call; a refusal there stands in for the plan result so the AI is
+// never asked. Followers reusing the in-flight promise never reserve.
+export type BeforePlanAiCall = () => Promise<DailyReserve>;
 
 export type SavedPlan = {
   steps: PlanStepList;
@@ -98,13 +107,14 @@ export async function getOrCreatePlan(
   userId: string,
   assignmentId: string,
   input: PlanInput,
+  beforeAiCall?: BeforePlanAiCall,
 ): Promise<CachedPlanResult> {
   const key = `${userId}:${assignmentId}:${planInputHash(input)}`;
   const shared = inflightPlans.get(key);
   if (shared) {
     return shared;
   }
-  const promise = buildPlan(userId, assignmentId, input);
+  const promise = buildPlan(userId, assignmentId, input, beforeAiCall);
   inflightPlans.set(key, promise);
   // Both settlers are handled, so a buildPlan rejection (say, the cache read
   // throwing) releases the key without a rejected stray promise lingering:
@@ -125,6 +135,7 @@ async function buildPlan(
   userId: string,
   assignmentId: string,
   input: PlanInput,
+  beforeAiCall?: BeforePlanAiCall,
 ): Promise<CachedPlanResult> {
   const inputHash = planInputHash(input);
 
@@ -135,6 +146,18 @@ async function buildPlan(
     const steps = parseSavedSteps(existing.steps, existing.totalMinutes);
     if (steps !== null && existing.inputHash === inputHash) {
       return { ok: true, steps, totalMinutes: existing.totalMinutes, cached: true };
+    }
+  }
+
+  if (beforeAiCall) {
+    const reserve = await beforeAiCall();
+    if (!reserve.allowed) {
+      return {
+        ok: false,
+        dailyLimitReached: true,
+        limit: reserve.limit,
+        retryAfterSeconds: reserve.retryAfterSeconds,
+      };
     }
   }
 

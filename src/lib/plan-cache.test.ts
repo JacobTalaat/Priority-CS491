@@ -313,6 +313,105 @@ describe("getOrCreatePlan", () => {
   });
 });
 
+describe("getOrCreatePlan reserve callback", () => {
+  const ALLOWED = { allowed: true as const, day: "2026-11-05" };
+  const REFUSED = { allowed: false as const, limit: 20, retryAfterSeconds: 900 };
+
+  let reserveCalls: string[];
+  let planCalls: string[];
+  let reserveResult: typeof ALLOWED | typeof REFUSED;
+
+  beforeEach(() => {
+    reserveCalls = [];
+    planCalls = [];
+    reserveResult = ALLOWED;
+    mockPlanAssignment.mockReset().mockImplementation(async () => {
+      planCalls.push("plan");
+      return { ok: true, steps: STEPS };
+    });
+    mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
+    mockPlanUpsert.mockReset().mockImplementation(async ({ create }: { create: Record<string, unknown> }) => {
+      store.row = create;
+      return create;
+    });
+    mockPlanFindMany.mockReset().mockResolvedValue([]);
+    store.row = null;
+  });
+
+  const reserve = async () => {
+    reserveCalls.push("reserve");
+    return reserveResult;
+  };
+
+  it("never reserves for a cache hit", async () => {
+    store.row = planRow();
+
+    const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
+
+    expect(result).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: true });
+    expect(reserveCalls).toEqual([]);
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+  });
+
+  it("reserves once on a cache miss, after the cache read and before the AI call", async () => {
+    const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
+
+    expect(result).toMatchObject({ ok: true, cached: false });
+    expect(reserveCalls).toEqual(["reserve"]);
+    expect([...reserveCalls, ...planCalls]).toEqual(["reserve", "plan"]);
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it("stands the refusal in for the plan: no AI call, nothing saved, key released", async () => {
+    reserveResult = REFUSED;
+
+    const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
+
+    expect(result).toEqual({
+      ok: false,
+      dailyLimitReached: true,
+      limit: 20,
+      retryAfterSeconds: 900,
+    });
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+
+    // The refusal releases the in-flight key, so a later call tries again and
+    // is refused again by its own reserve.
+    const again = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
+    expect(again).toEqual(result);
+    expect(reserveCalls).toEqual(["reserve", "reserve"]);
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+  });
+
+  it("reserves only inside the single-flight leader: followers share the promise unreserved", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockPlanAssignment.mockImplementation(async () => {
+      await gate;
+      return { ok: true, steps: STEPS };
+    });
+
+    const leader = getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
+    const follower = getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
+    await vi.waitFor(() => expect(mockPlanAssignment).toHaveBeenCalledTimes(1));
+    release();
+
+    expect(await leader).toMatchObject({ ok: true, cached: false });
+    expect(await follower).toMatchObject({ ok: true, cached: false });
+    expect(reserveCalls).toEqual(["reserve"]);
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it("is optional: a request without a callback plans the AI without reserving", async () => {
+    const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT);
+    expect(result).toMatchObject({ ok: true, cached: false });
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("savedPlanHours", () => {
   beforeEach(() => {
     mockPlanFindMany.mockReset().mockResolvedValue([]);

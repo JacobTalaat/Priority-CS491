@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { PLAN_MAX_HOURS, PLAN_MIN_HOURS } from "@/lib/plan-steps";
 import { getOrCreatePlan, getSavedPlan } from "@/lib/plan-cache";
+import { DAILY_LIMITS, dailyLimitMessage, dailyUseClaim } from "@/lib/ai-daily-limit";
 import { prisma } from "@/lib/prisma";
 import type { PlanInput, PlanStep } from "@/lib/plan-steps";
 
@@ -96,9 +97,24 @@ export async function POST(request: Request, context: RouteContext) {
     pointsPossible: assignment.pointsPossible,
     hoursAvailable,
   };
-  const result = await getOrCreatePlan(user.id, assignmentId, input);
+
+  // Only the request whose getOrCreatePlan actually reaches the AI reserves:
+  // the callback runs after the cache miss, and only inside the single-flight
+  // leader, so a cache hit and a follower ride along for free. Our own AI
+  // failures hand the use back through the same claim.
+  const claim = dailyUseClaim(user.id, "plan");
+  const result = await getOrCreatePlan(user.id, assignmentId, input, claim.reserve);
   if (!result.ok) {
-    // A used-up monthly budget is an app state (503); every other AI failure is upstream (502).
+    // A used-up daily quota is the student's own meter (429); a used-up
+    // monthly budget is an app state (503); every other AI failure is
+    // upstream (502). Our failures (quota refusals excepted) are free.
+    if ("dailyLimitReached" in result) {
+      return NextResponse.json(
+        { error: dailyLimitMessage("plan"), limit: DAILY_LIMITS.plan },
+        { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds) } },
+      );
+    }
+    await claim.refund();
     return NextResponse.json({ error: result.error }, { status: result.capReached ? 503 : 502 });
   }
 
