@@ -27,6 +27,14 @@ export const PASSAGE_LIMIT = 8;
 export const ANSWER_MAX_CHARS = 1200;
 export const QUOTE_MAX_CHARS = 300;
 
+// The one trimmed-length rule a question must pass: shared so the ask route
+// rejects (and so never reserves a daily use for) a blank or over-length
+// question before any AI work, exactly as answerQuestion would later reject it.
+export function isRecognizedQuestion(question: string): boolean {
+  const trimmed = question.trim();
+  return trimmed.length >= 1 && trimmed.length <= QUESTION_MAX_CHARS;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -178,7 +186,7 @@ export async function answerQuestion({
   courseId?: string;
 }): Promise<AskClassesResult> {
   const trimmed = question.trim();
-  if (trimmed.length < 1 || trimmed.length > QUESTION_MAX_CHARS) {
+  if (!isRecognizedQuestion(question)) {
     return { ok: false, reason: "invalid-question" };
   }
 

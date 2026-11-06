@@ -32,7 +32,8 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/ask-classes", () => ({
+vi.mock("@/lib/ask-classes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ask-classes")>()),
   answerQuestion: mockAnswerQuestion,
 }));
 
@@ -107,12 +108,27 @@ describe("POST /api/ask", () => {
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBe("7200");
     await expect(response.json()).resolves.toEqual({
-      error: "You've used today's 30 Ask my classes questions. You can ask again after midnight.",
+      error: "You've used today's 30 Ask my classes questions. You can ask again after midnight New York time.",
       limit: 30,
     });
     expect(mockAnswerQuestion).not.toHaveBeenCalled();
     expect(mockAskLogCreate).not.toHaveBeenCalled();
     expect(mockRefundDailyUse).not.toHaveBeenCalled();
+  });
+
+  it("a blank and an over-length question answer 400 before the reserve, even with the day's use spent", async () => {
+    mockReserveDailyUse.mockResolvedValue({ allowed: false, limit: 30, retryAfterSeconds: 7200 });
+    const blank = await POST(request({ question: "   " }));
+    expect(blank.status).toBe(400);
+    await expect(blank.json()).resolves.toEqual({ error: "Invalid body" });
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
+    expect(mockAnswerQuestion).not.toHaveBeenCalled();
+
+    const overlength = await POST(request({ question: "x".repeat(501) }));
+    expect(overlength.status).toBe(400);
+    await expect(overlength.json()).resolves.toEqual({ error: "Invalid body" });
+    expect(mockReserveDailyUse).not.toHaveBeenCalled();
+    expect(mockAnswerQuestion).not.toHaveBeenCalled();
   });
 
   it("never consumes a use for an invalid body because the reserve runs after validation", async () => {
@@ -143,8 +159,11 @@ describe("POST /api/ask", () => {
     expect(failed.status).toBe(502);
     expect(mockRefundDailyUse).toHaveBeenCalledTimes(2);
 
+    // The route rejects unrecognizable questions before reserving; an
+    // invalid-question outcome from the answerer itself (still possible for a
+    // recognized question) gives the use back.
     mockAnswerQuestion.mockResolvedValue({ ok: false, reason: "invalid-question" });
-    const invalid = await POST(request({ question: "   " }));
+    const invalid = await POST(request({ question: "why" }));
     expect(invalid.status).toBe(400);
     expect(mockRefundDailyUse).toHaveBeenCalledTimes(3);
 

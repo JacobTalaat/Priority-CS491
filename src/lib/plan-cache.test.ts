@@ -317,16 +317,16 @@ describe("getOrCreatePlan reserve callback", () => {
   const ALLOWED = { allowed: true as const, day: "2026-11-05" };
   const REFUSED = { allowed: false as const, limit: 20, retryAfterSeconds: 900 };
 
-  let reserveCalls: string[];
-  let planCalls: string[];
+  // One timeline for the reserve callback and the AI call, so ordering claims
+  // read straight off a single array.
+  let events: string[];
   let reserveResult: typeof ALLOWED | typeof REFUSED;
 
   beforeEach(() => {
-    reserveCalls = [];
-    planCalls = [];
+    events = [];
     reserveResult = ALLOWED;
     mockPlanAssignment.mockReset().mockImplementation(async () => {
-      planCalls.push("plan");
+      events.push("plan");
       return { ok: true, steps: STEPS };
     });
     mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
@@ -339,7 +339,7 @@ describe("getOrCreatePlan reserve callback", () => {
   });
 
   const reserve = async () => {
-    reserveCalls.push("reserve");
+    events.push("reserve");
     return reserveResult;
   };
 
@@ -349,16 +349,15 @@ describe("getOrCreatePlan reserve callback", () => {
     const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
 
     expect(result).toEqual({ ok: true, steps: STEPS, totalMinutes: 80, cached: true });
-    expect(reserveCalls).toEqual([]);
+    expect(events).toEqual([]);
     expect(mockPlanAssignment).not.toHaveBeenCalled();
   });
 
-  it("reserves once on a cache miss, after the cache read and before the AI call", async () => {
+  it("reserves once on a cache miss, between the cache read and the AI call", async () => {
     const result = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
 
     expect(result).toMatchObject({ ok: true, cached: false });
-    expect(reserveCalls).toEqual(["reserve"]);
-    expect([...reserveCalls, ...planCalls]).toEqual(["reserve", "plan"]);
+    expect(events).toEqual(["reserve", "plan"]);
     expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
   });
 
@@ -380,7 +379,7 @@ describe("getOrCreatePlan reserve callback", () => {
     // is refused again by its own reserve.
     const again = await getOrCreatePlan("user-1", "assignment-1", MEMBER_INPUT, reserve);
     expect(again).toEqual(result);
-    expect(reserveCalls).toEqual(["reserve", "reserve"]);
+    expect(events).toEqual(["reserve", "reserve"]);
     expect(mockPlanAssignment).not.toHaveBeenCalled();
   });
 
@@ -401,7 +400,7 @@ describe("getOrCreatePlan reserve callback", () => {
 
     expect(await leader).toMatchObject({ ok: true, cached: false });
     expect(await follower).toMatchObject({ ok: true, cached: false });
-    expect(reserveCalls).toEqual(["reserve"]);
+    expect(events).toEqual(["reserve"]);
     expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
   });
 

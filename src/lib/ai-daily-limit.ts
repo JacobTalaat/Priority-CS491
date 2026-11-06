@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { nyDayOf } from "@/lib/ny-day";
+import { nyWallTimeToInstant } from "@/lib/ny-time";
 
 // Daily AI budget per student, counted in the campus clock so the reset lands
 // at midnight where the student is (New York), not whenever the server's UTC
@@ -62,8 +63,10 @@ export async function refundDailyUse(
 const REFUND_FAILURE_MESSAGE = "ai-daily-limit: could not refund a daily use";
 
 const DAILY_LIMIT_MESSAGES: Record<DailyFeature, (limit: number) => string> = {
-  ask: (limit) => `You've used today's ${limit} Ask my classes questions. You can ask again after midnight.`,
-  plan: (limit) => `You've used today's ${limit} Plan tonight plans. You can plan more after midnight.`,
+  ask: (limit) =>
+    `You've used today's ${limit} Ask my classes questions. You can ask again after midnight New York time.`,
+  plan: (limit) =>
+    `You've used today's ${limit} Plan tonight plans. You can plan more after midnight New York time.`,
 };
 
 export function dailyLimitMessage(feature: DailyFeature): string {
@@ -89,75 +92,15 @@ export function dailyUseClaim(userId: string, feature: DailyFeature): DailyUseCl
       return reserve;
     },
     refund: async () => {
-      if (day !== null) {
-        await refundDailyUse(userId, feature, day);
+      // The day is dropped before the refund is awaited, so a double call can
+      // never spend a single use twice.
+      const usedDay = day;
+      day = null;
+      if (usedDay !== null) {
+        await refundDailyUse(userId, feature, usedDay);
       }
     },
   };
-}
-
-// New York's offset at one instant, DST-correct, as signed minutes ("GMT" is
-// the zero-offset spelling; a name without digits reads as 0).
-function offsetMinutesAtNy(instant: Date): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    timeZoneName: "longOffset",
-  }).formatToParts(instant);
-  const name =
-    parts.find((entry) => entry.type === "timeZoneName")?.value ?? "";
-  const match = /^GMT([+-]\d{2}):(\d{2})$/.exec(name);
-  if (match === null) {
-    return 0;
-  }
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-// The instant the NY clock reads 00:00:00 of `day`. The offset at that civil
-// midnight can differ from the 12:00 offset used to guess it on the day a DST
-// change happens, so the guess is corrected in whole-hour steps — more than a
-// couple never occur for a real zone.
-function wallParts(instant: number) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(instant));
-  const value = (type: Intl.DateTimeFormatPartTypes): string => {
-    const found = parts.find((entry) => entry.type === type);
-    return found ? found.value : "";
-  };
-  return {
-    day: `${value("year")}-${value("month")}-${value("day")}`,
-    secondsIntoDay:
-      Number(value("hour")) * 3600 + Number(value("minute")) * 60 + Number(value("second")),
-  };
-}
-
-const HOUR_MS = 3600000;
-
-function nyMidnightUtc(day: string): number {
-  const [year, month, dayNumber] = day.split("-").map(Number);
-  // local = utc + offset, so the guess treats the civil midnight as if its
-  // offset were the one the day's noon carries.
-  const noonUtc = Date.UTC(year, month - 1, dayNumber, 12);
-  let guess =
-    noonUtc - 12 * HOUR_MS - offsetMinutesAtNy(new Date(noonUtc)) * 60000;
-  for (let steps = 0; steps < 6; steps += 1) {
-    const wall = wallParts(guess);
-    if (wall.day === day && wall.secondsIntoDay === 0) {
-      return guess;
-    }
-    // Wall time on an earlier day means the guess predates the midnight; wall
-    // time on the target day past 00:00:00 means it sits after it.
-    const tooEarly = wall.day < day;
-    guess += tooEarly ? HOUR_MS : -HOUR_MS;
-  }
-  throw new Error(`Could not resolve New York midnight for ${day}`);
 }
 
 export function secondsUntilNextNyMidnight(now: Date): number {
@@ -167,5 +110,5 @@ export function secondsUntilNextNyMidnight(now: Date): number {
   const [year, month, dayNumber] = current.split("-").map(Number);
   const next = new Date(Date.UTC(year, month - 1, dayNumber + 1, 12)).toISOString().slice(0, 10);
   // Rounded up so the client is never told to retry a hair too early.
-  return Math.max(1, Math.ceil((nyMidnightUtc(next) - now.getTime()) / 1000));
+  return Math.max(1, Math.ceil((nyWallTimeToInstant(next, "00:00").getTime() - now.getTime()) / 1000));
 }

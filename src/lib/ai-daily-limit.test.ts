@@ -9,7 +9,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { $queryRaw: mockQueryRaw, $executeRaw: mockExecuteRaw },
 }));
 
-import { DAILY_LIMITS, refundDailyUse, reserveDailyUse, secondsUntilNextNyMidnight } from "./ai-daily-limit";
+import { DAILY_LIMITS, dailyUseClaim, refundDailyUse, reserveDailyUse, secondsUntilNextNyMidnight } from "./ai-daily-limit";
 
 beforeEach(() => {
   mockQueryRaw.mockReset();
@@ -107,9 +107,47 @@ describe("secondsUntilNextNyMidnight", () => {
     expect(secondsUntilNextNyMidnight(new Date("2026-11-05T23:59:59-05:00"))).toBe(1);
   });
 
-  it("survives the two DST-change nights", () => {
+  it("the evening before spring-forward: the next midnight starts a 23-hour day", () => {
+    expect(secondsUntilNextNyMidnight(new Date("2026-03-07T22:00:00-05:00"))).toBe(7200);
+  });
+
+  it("the evening before fall-back: the next midnight starts a 25-hour day", () => {
+    expect(secondsUntilNextNyMidnight(new Date("2026-10-31T22:00:00-04:00"))).toBe(7200);
+  });
+
+  it("the transition evening itself still measures to the midnight after it", () => {
+    // 2026-03-08 at 23:30 EDT: the next midnight (Mar 9) ends the 23-hour day.
     expect(secondsUntilNextNyMidnight(new Date("2026-03-08T23:30:00-04:00"))).toBe(1800);
+    // 2026-11-01 at 23:30 EST: the next midnight (Nov 2) ends the 25-hour day.
     expect(secondsUntilNextNyMidnight(new Date("2026-11-01T23:30:00-05:00"))).toBe(1800);
+  });
+});
+
+describe("dailyUseClaim", () => {
+  it("refunds the reserved day at most once, even when refund is called twice", async () => {
+    mockQueryRaw.mockResolvedValue([{ used: 1 }]);
+    const claim = dailyUseClaim("user-1", "plan");
+    const reserve = await claim.reserve();
+    expect(reserve).toMatchObject({ allowed: true });
+    // The reserved day is whatever today's New York day is; the refund must
+    // target exactly the row the reserve counted.
+    const reservedDay = mockQueryRaw.mock.calls[0].slice(1)[1] as string;
+
+    await claim.refund();
+    await claim.refund();
+
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+    expect(reserve).toMatchObject({ day: reservedDay });
+    expect(mockExecuteRaw.mock.calls[0].slice(1)).toEqual(["user-1", reservedDay, "plan"]);
+  });
+
+  it("refund is a no-op when the reserve was refused", async () => {
+    mockQueryRaw.mockResolvedValue([]);
+    const claim = dailyUseClaim("user-1", "plan");
+    expect(await claim.reserve()).toMatchObject({ allowed: false });
+
+    await claim.refund();
+    expect(mockExecuteRaw).not.toHaveBeenCalled();
   });
 });
 
