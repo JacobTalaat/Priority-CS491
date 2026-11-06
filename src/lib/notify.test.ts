@@ -42,7 +42,7 @@ function device(id: string) {
 
 describe("sendToUser", () => {
   beforeEach(() => {
-    mockEnv.apns = null;
+    Object.defineProperty(mockEnv, "apns", { value: null, writable: true, configurable: true });
     mockPushFindMany.mockReset().mockResolvedValue([]);
     mockDeviceFindMany.mockReset().mockResolvedValue([]);
     mockSendPush.mockReset().mockResolvedValue("sent");
@@ -64,6 +64,13 @@ describe("sendToUser", () => {
       "dev-1",
       "dev-2",
     ]);
+  });
+
+  it("passes the Apple target exactly as the device's id and token", async () => {
+    mockEnv.apns = { keyId: "ABCDEF1234" };
+    mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
+    await sendToUser("user-1", MESSAGE);
+    expect(mockSendApplePush.mock.calls[0][0]).toEqual({ id: "dev-1", token: device("dev-1").token });
   });
 
   it("sends to every saved subscription with channel web when the student has no device token", async () => {
@@ -94,6 +101,31 @@ describe("sendToUser", () => {
     expect(mockSendApplePush).not.toHaveBeenCalled();
   });
 
+  it("falls back to the website and logs a fixed line when the Apple configuration is invalid", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    Object.defineProperty(mockEnv, "apns", {
+      configurable: true,
+      get() {
+        throw new Error("Apple push is only partly configured. Set APNS_KEY_ID too.");
+      },
+    });
+    mockPushFindMany.mockResolvedValue([subscription("sub-1")]);
+    mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
+    expect(await sendToUser("user-1", MESSAGE)).toEqual({
+      sent: 1,
+      failed: 0,
+      removed: 0,
+      channel: "web",
+    });
+    expect(mockSendApplePush).not.toHaveBeenCalled();
+    const logged = errorSpy.mock.calls.filter((call) =>
+      call.includes("Apple push is misconfigured; using web push."),
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toEqual(["Apple push is misconfigured; using web push."]);
+    errorSpy.mockRestore();
+  });
+
   it("returns all zeros with channel none when the student has nothing to send to", async () => {
     mockEnv.apns = { keyId: "ABCDEF1234" };
     expect(await sendToUser("user-1", MESSAGE)).toEqual({
@@ -104,6 +136,32 @@ describe("sendToUser", () => {
     });
     expect(mockSendPush).not.toHaveBeenCalled();
     expect(mockSendApplePush).not.toHaveBeenCalled();
+  });
+
+  it("sends through Apple push with channel ios when there are no web subscriptions", async () => {
+    mockEnv.apns = { keyId: "ABCDEF1234" };
+    mockDeviceFindMany.mockResolvedValue([device("dev-1")]);
+    expect(await sendToUser("user-1", MESSAGE)).toEqual({
+      sent: 1,
+      failed: 0,
+      removed: 0,
+      channel: "ios",
+    });
+    expect(mockSendPush).not.toHaveBeenCalled();
+  });
+
+  it("ends with channel none and removes counted when every Apple device is gone and there are no subscriptions", async () => {
+    mockEnv.apns = { keyId: "ABCDEF1234" };
+    mockDeviceFindMany.mockResolvedValue([device("dev-1"), device("dev-2")]);
+    mockSendApplePush.mockResolvedValue("removed");
+    expect(await sendToUser("user-1", MESSAGE)).toEqual({
+      sent: 0,
+      failed: 0,
+      removed: 2,
+      channel: "none",
+    });
+    expect(mockSendApplePush).toHaveBeenCalledTimes(2);
+    expect(mockSendPush).not.toHaveBeenCalled();
   });
 
   it("falls back to the website in the same call when every Apple device turned out to be gone", async () => {
@@ -152,6 +210,36 @@ describe("sendToUser", () => {
     expect(mockSendPush).not.toHaveBeenCalled();
   });
 
+  it("does not fall back to the website when one Apple device was removed and another failed", async () => {
+    mockEnv.apns = { keyId: "ABCDEF1234" };
+    mockDeviceFindMany.mockResolvedValue([device("dev-1"), device("dev-2")]);
+    mockSendApplePush.mockResolvedValueOnce("removed").mockResolvedValueOnce("failed");
+    mockPushFindMany.mockResolvedValue([subscription("sub-1")]);
+    expect(await sendToUser("user-1", MESSAGE)).toEqual({
+      sent: 0,
+      failed: 1,
+      removed: 1,
+      channel: "ios",
+    });
+    expect(mockSendPush).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to the website when one Apple device was removed and another threw", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockEnv.apns = { keyId: "ABCDEF1234" };
+    mockDeviceFindMany.mockResolvedValue([device("dev-1"), device("dev-2")]);
+    mockSendApplePush.mockResolvedValueOnce("removed").mockRejectedValueOnce(new Error("boom"));
+    mockPushFindMany.mockResolvedValue([subscription("sub-1")]);
+    expect(await sendToUser("user-1", MESSAGE)).toEqual({
+      sent: 0,
+      failed: 1,
+      removed: 1,
+      channel: "ios",
+    });
+    expect(mockSendPush).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
   it("counts a throwing Apple send as failed without falling back to the website", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mockEnv.apns = { keyId: "ABCDEF1234" };
@@ -169,6 +257,29 @@ describe("sendToUser", () => {
     expect(logged[0]).toEqual(["Apple push send failed."]);
     expect(mockSendPush).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+
+  it("counts sent, failed, and removed web outcomes separately with channel web", async () => {
+    mockPushFindMany.mockResolvedValue([
+      subscription("sub-1"),
+      subscription("sub-2"),
+      subscription("sub-3"),
+    ]);
+    mockSendPush.mockImplementation(async (target: { id: string }) => {
+      if (target.id === "sub-1") {
+        return "sent";
+      }
+      if (target.id === "sub-2") {
+        return "removed";
+      }
+      return "failed";
+    });
+    expect(await sendToUser("user-1", MESSAGE)).toEqual({
+      sent: 1,
+      failed: 1,
+      removed: 1,
+      channel: "web",
+    });
   });
 
   it("a web send that throws is a failure without losing the other counts", async () => {

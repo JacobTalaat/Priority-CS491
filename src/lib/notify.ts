@@ -8,11 +8,13 @@ export type SendChannel = "ios" | "web" | "none";
 export type SendResult = SendCounts & { channel: SendChannel };
 
 function isApnsConfigured(): boolean {
-  // A half-set APNS_* bundle makes the env getter throw; treated that way the
-  // student falls back to the website instead of losing the push outright.
   try {
     return env.apns !== null;
   } catch {
+    // A half-set or malformed APNS_* bundle throws the getter. Delivery still
+    // falls back to the website, with a fixed log line since the config is the
+    // operator's to fix and the error text may name the malformed key.
+    console.error("Apple push is misconfigured; using web push.");
     return false;
   }
 }

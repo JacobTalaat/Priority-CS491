@@ -265,16 +265,16 @@ describe("runNightlyTick", () => {
     expect(result).toMatchObject({ day: "2026-11-01", due: 1, sent: 2, skippedLate: 0 });
   });
 
-  it("filters candidates to users with a preference and a subscription", async () => {
+  it("filters candidates to users with a preference and either channel registered", async () => {
     mockUserFindMany.mockResolvedValue([]);
     const { clock } = makeClock();
     await runNightlyTick(clock);
     const argument = mockUserFindMany.mock.calls[0][0] as {
       where: Record<string, unknown>;
     };
-    expect(argument.where).toMatchObject({
+    expect(argument.where).toEqual({
       OR: [{ notifyTonight: true }, { notifyDueTomorrow: true }],
-      pushSubscriptions: { some: {} },
+      AND: [{ OR: [{ pushSubscriptions: { some: {} } }, { deviceTokens: { some: {} } }] }],
     });
     expect(mockSendToUser).not.toHaveBeenCalled();
     expect(mockDeliveryCreate).not.toHaveBeenCalled();

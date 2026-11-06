@@ -89,7 +89,7 @@ export async function runNightlyTick(
   const candidates = await prisma.user.findMany({
     where: {
       OR: [{ notifyTonight: true }, { notifyDueTomorrow: true }],
-      pushSubscriptions: { some: {} },
+      AND: [{ OR: [{ pushSubscriptions: { some: {} } }, { deviceTokens: { some: {} } }] }],
     },
     select: {
       id: true,
