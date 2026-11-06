@@ -47,12 +47,40 @@ final class NotificationsModel: ObservableObject {
     // to it directly. StateObject holds the strong reference.
     private(set) static weak var current: NotificationsModel?
 
+    // An APNs token that arrived while no model existed yet; the next model
+    // consumes it.
+    nonisolated(unsafe) static var pendingToken: Data?
+
     private let authModel: AuthModel
     private let apiClient: APIClient?
     private let center: (any NotificationCenterClient)?
     private let remote: (any RemoteRegistrar)?
     private let deviceIdProvider: (any DeviceIdProvider)?
     private let defaults: UserDefaults
+
+    // One fixed install-scope flag: the prompt is shown at most once, no
+    // matter what the device identifier is.
+    private static let askedKey = "priority.notificationsAsked"
+
+    // The APNs token from the most recent registration, memory only. The API
+    // re-registration is idempotent and the token is resent on every launch
+    // and foreground, so a remembered old success could only block repairing
+    // a row that vanished under the 10-device cap.
+    private(set) var currentToken: String?
+
+    // In-flight registration POSTs; completed entries remove themselves. Two
+    // same-token calls must never race each other, so a token with a POST in
+    // flight is not started twice.
+    private struct PendingPost {
+        let token: String
+        let task: Task<Void, Never>
+    }
+    private var pendingPosts: [PendingPost] = []
+
+    // Bumped on every sign-in and sign-out. A registration completion from an
+    // older session is ignored, so a POST cannot outlive the session it was
+    // sent with.
+    private var generation = 0
 
     init(
         authModel: AuthModel,
@@ -69,40 +97,62 @@ final class NotificationsModel: ObservableObject {
         self.deviceIdProvider = deviceIdProvider ?? UIDevice.current
         self.defaults = defaults
         Self.current = self
-    }
-
-    // identifierForVendor is reinstall-scoped, so keys derived from it reset
-    // with the app install instead of surviving one forever.
-    private static func askedKey(deviceId: String) -> String {
-        "priority.pushAsked.\(deviceId)"
-    }
-
-    private static func sentTokenKey(deviceId: String) -> String {
-        "priority.pushToken.\(deviceId)"
+        if let pending = Self.pendingToken {
+            Self.pendingToken = nil
+            didRegister(tokenData: pending)
+        }
     }
 
     private var currentDeviceId: String? {
         deviceIdProvider?.deviceId()?.uuidString.lowercased()
     }
 
-    // The only moment the app may ask for permission or register: a fresh
-    // sign-in or a restored session, never the log-in screen.
+    // Called on a fresh sign-in or restored session: the only moment a prompt
+    // may happen.
     func onSignedIn() async {
-        guard let center, let remote else { return }
+        generation += 1
+        guard let center else { return }
         switch await center.authorizationStatus() {
         case .notDetermined:
-            guard let deviceId = currentDeviceId, !defaults.bool(forKey: Self.askedKey(deviceId: deviceId)) else { return }
-            defaults.set(true, forKey: Self.askedKey(deviceId: deviceId))
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            if granted {
-                remote.registerForRemoteNotifications()
-            } else {
-                status = .denied
+            guard !defaults.bool(forKey: Self.askedKey) else { return }
+            do {
+                let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                // Only a completed answer counts as asked; an interrupted
+                // prompt leaves the flag unset and is asked again next
+                // sign-in.
+                defaults.set(true, forKey: Self.askedKey)
+                if granted {
+                    remote?.registerForRemoteNotifications()
+                } else {
+                    status = .denied
+                }
+            } catch {
+                break
             }
         case .authorized, .provisional, .ephemeral:
-            remote.registerForRemoteNotifications()
+            status = .idle
+            remote?.registerForRemoteNotifications()
         case .denied:
             status = .denied
+        @unknown default:
+            break
+        }
+    }
+
+    // Foreground recheck: mirrors what the system now says and re-registers,
+    // which re-delivers the token and so re-POSTs it for the current
+    // session. Never prompts.
+    func refresh() async {
+        guard let center else { return }
+        switch await center.authorizationStatus() {
+        case .authorized, .provisional, .ephemeral:
+            status = .idle
+            remote?.registerForRemoteNotifications()
+            postCurrentToken()
+        case .denied:
+            status = .denied
+        case .notDetermined:
+            break
         @unknown default:
             break
         }
@@ -111,21 +161,46 @@ final class NotificationsModel: ObservableObject {
     // From the app delegate, once APNs hands back a token.
     func didRegister(tokenData: Data) {
         let token = tokenData.map { String(format: "%02x", $0) }.joined()
-        guard let deviceId = currentDeviceId else { return }
-        if defaults.string(forKey: Self.sentTokenKey(deviceId: deviceId)) == token { return }
-        Task { await send(token: token, deviceId: deviceId) }
+        currentToken = token
+        guard currentDeviceId != nil else {
+            // No steady device id yet: keep the token for the next refresh
+            // instead of dropping the registration.
+            return
+        }
+        startPost(for: token)
     }
 
-    private func send(token: String, deviceId: String) async {
-        guard let apiClient else { return }
+    private func startPost(for token: String) {
+        guard let deviceId = currentDeviceId,
+              !pendingPosts.contains(where: { $0.token == token }) else { return }
+        let gen = generation
+        pendingPosts.append(PendingPost(
+            token: token,
+            task: Task { await self.send(token: token, deviceId: deviceId, generation: gen) }
+        ))
+    }
+
+    private func postCurrentToken() {
+        guard let token = currentToken else { return }
+        startPost(for: token)
+    }
+
+    private func send(token: String, deviceId: String, generation: Int) async {
+        defer { pendingPosts.removeAll { $0.token == token } }
         guard case .ready(let session) = await authModel.sessionOutcomeForRequest() else { return }
+        // Anything started under an older session must not land after sign-out
+        // handed the phone to the next account.
+        guard self.generation == generation else { return }
+        await postDevice(token: token, deviceId: deviceId, session: session)
+    }
+
+    private func postDevice(token: String, deviceId: String, session: AuthSession) async {
+        guard let apiClient else { return }
         switch await apiClient.registerDevice(token: token, deviceId: deviceId, session: session) {
-        case .ok:
-            defaults.set(token, forKey: Self.sentTokenKey(deviceId: deviceId))
-        case .unauthorized, .unreachable:
-            // A 401 is left to AuthModel's refresh-or-sign-out rules on its own
-            // requests; failures here just wait for the next launch's register
-            // to resend instead of hammering the API.
+        case .ok, .unauthorized, .unreachable:
+            // There is nothing to remember: the token is resent on every
+            // launch and foreground, so a failed POST repairs itself next
+            // time, and a 401 is left to AuthModel's own refresh rules.
             break
         }
     }
@@ -134,19 +209,25 @@ final class NotificationsModel: ObservableObject {
         status = .failed
     }
 
-    // Runs first in the sign-out sequence, while the access token still works.
+    // Runs first in the sign-out sequence, before the Supabase revoke.
     func onSigningOut() async {
-        defer {
-            if let deviceId = currentDeviceId {
-                defaults.removeObject(forKey: Self.sentTokenKey(deviceId: deviceId))
-            }
-        }
-        guard let deviceId = currentDeviceId,
-              let token = defaults.string(forKey: Self.sentTokenKey(deviceId: deviceId)),
-              let apiClient,
+        generation += 1
+        // Let (or stop) the current session's POSTs finish here so none of
+        // them completes as a signed-out party.
+        let outstanding = pendingPosts.map(\.task)
+        for task in outstanding { await task.value }
+        pendingPosts = []
+
+        guard let token = currentToken else { return }
+        currentToken = nil
+        guard let apiClient,
               case .ready(let session) = await authModel.sessionOutcomeForRequest() else { return }
-        // Best-effort: clearing the memory unconditionally is safe, because the
-        // next launch re-registers the same token if it is still ours.
-        _ = await apiClient.forgetDevice(token: token, session: session)
+        let first = await apiClient.forgetDevice(token: token, session: session)
+        guard case .unauthorized = first,
+              case .ready(let refreshed) = await authModel.sessionOutcomeForRequest() else { return }
+        // Exactly one retry through whatever session refresh the model offers.
+        // Past that, give up: POST /api/devices reassigns a token globally, so
+        // this row moves to the next account that registers this phone.
+        _ = await apiClient.forgetDevice(token: token, session: refreshed)
     }
 }
