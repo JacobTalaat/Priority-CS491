@@ -8,6 +8,7 @@ import { importAssignments } from "./assignments";
 import { importCalendarAssignments } from "./calendar-assignments";
 import { importCourses } from "./courses";
 import { importGrades } from "./grades";
+import { applySyllabusSetup } from "./syllabus-setup";
 
 // A lock left behind by a killed process must not wedge the account forever.
 const STALE_LOCK_MS = 5 * 60_000;
@@ -110,7 +111,13 @@ async function syncFromCalendarFeed(
   };
 }
 
-export async function syncUser(userId: string): Promise<SyncResult> {
+export type SyncOptions = {
+  // How many syllabi this sync may read with the AI. The daily job reads none
+  // so it stays inside its time budget; a sync the student starts reads a few.
+  syllabusReads?: number;
+};
+
+export async function syncUser(userId: string, options: SyncOptions = {}): Promise<SyncResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { lastSyncedAt: true },
@@ -140,6 +147,7 @@ export async function syncUser(userId: string): Promise<SyncResult> {
     let assignmentGroups = 0;
     let assignments = 0;
     let grades = 0;
+    const syllabusBudget = { readsLeft: options.syllabusReads ?? 0 };
     for (const course of courses) {
       const groups = await importAssignmentGroups(credentials, course);
       assignmentGroups += groups.imported;
@@ -148,6 +156,14 @@ export async function syncUser(userId: string): Promise<SyncResult> {
       const importedGrades = await importGrades(credentials, course);
       grades += importedGrades.imported;
       await applyCanvasSetup(course.id);
+      if (syllabusBudget.readsLeft > 0) {
+        // A syllabus that can't be found or read must never fail the sync.
+        try {
+          await applySyllabusSetup(credentials, course, userId, syllabusBudget);
+        } catch {
+          console.error("syllabus-setup: failed for one course");
+        }
+      }
     }
     const lastSyncedAt = new Date();
     await prisma.user.update({ where: { id: userId }, data: { lastSyncedAt } });

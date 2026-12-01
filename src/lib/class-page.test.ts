@@ -8,7 +8,17 @@ import {
   gradeSummary,
   scoreText,
   shareText,
+  weightedNote,
 } from "./class-page";
+
+describe("weightedNote", () => {
+  it("says whose weights grade the class", () => {
+    expect(weightedNote("syllabus")).toBe("Weights read from your Canvas syllabus. Check they match.");
+    expect(weightedNote("canvas")).toBe("Weighted by your professor's Canvas weights.");
+    expect(weightedNote("student")).toBe("Weighted by the grade setup you confirmed.");
+    expect(weightedNote(null)).toBe("Weighted by the grade setup you confirmed.");
+  });
+});
 
 describe("gradeSummary", () => {
   it("shows the percentage rounded to one decimal", () => {

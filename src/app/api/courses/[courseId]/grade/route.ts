@@ -20,6 +20,9 @@ type GradeResponse = {
     term: string | null;
   };
   setupConfirmed: boolean;
+  // Who confirmed the setup: "student", "canvas" (the professor's Canvas
+  // weights), or "syllabus" (read from the syllabus on Canvas). Null without one.
+  setupSource: "student" | "canvas" | "syllabus" | null;
   engine: "weighted" | "points";
   letter: string | null;
   grade: WeightedGradeResult;
@@ -27,6 +30,13 @@ type GradeResponse = {
   finalExam: FinalExamResult;
   shares: AssignmentShare[];
 };
+
+function setupSourceOf(source: string | undefined): GradeResponse["setupSource"] {
+  if (source === undefined) {
+    return null;
+  }
+  return source === "canvas" || source === "syllabus" ? source : "student";
+}
 
 export async function GET(request: Request, context: RouteContext): Promise<NextResponse<GradeResponse | { error: string }>> {
   const user = await getUserFromRequest(request);
@@ -51,6 +61,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
           classDetails: true,
           unsupportedRules: true,
           confirmedAt: true,
+          source: true,
         },
       },
       assignments: {
@@ -106,6 +117,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
       term: course.term,
     },
     setupConfirmed: course.gradeSetup !== null,
+    setupSource: setupSourceOf(course.gradeSetup?.source),
     engine: choice.engine,
     // The saved setup's cutoffs are the one source of letters, even for a points
     // course, so the label always matches what the grade setup confirmed.

@@ -1180,6 +1180,8 @@ curl -i http://localhost:3000/api/canvas/sync \
 
 Runs the Canvas import for the student right away. When the Canvas API is available, it imports courses, assignment groups, assignments, and grades. If no token is saved, or Canvas is unreachable or returns a server error, and a calendar feed is saved, it instead imports dated assignment events from that feed for the student's already imported current courses. A token that Canvas rejects is never hidden behind the feed: it returns `400` so the student knows to reconnect. All writes are idempotent upserts. After a complete successful Canvas listing per course, assignments and assignment groups Canvas no longer returns are removed from that course, along with the grades of removed assignments. A failed listing removes nothing, and an empty listing for a course that holds 20 or more is treated as a Canvas glitch and skipped for that sync. The last-synced time is saved only when the selected import completes successfully.
 
+With the Canvas API, the sync also looks for each course's syllabus on Canvas: a file linked from the Syllabus tab, the Syllabus tab's own text, a course file named like a syllabus, a module item named like one, then a page named like one. A syllabus can be a PDF, a Word `.docx`, or a Google Docs or Drive file that a module item, link, or embed points to. Google files are fetched without any Canvas or Google credentials, so only files shared publicly (anyone with the link) can be read; one shared only inside the school is skipped, and the student can still upload it by hand. Courses with a setup the student saved, a setup built from Canvas weights, or a syllabus the student uploaded are skipped. A found syllabus is sent to the AI provider to read its grading rules, at most 2 per sync and only when it changed since the last read; its text is saved as the course syllabus (the PDF itself is not stored). When the syllabus states every category weight, they total 100, no drop rules or other unsupported rules apply, there is no separate final exam weight, and every assignment worth points matches exactly one category by its Canvas group or title, the sync saves that setup confirmed with `source` `"syllabus"`. Otherwise nothing is confirmed and the student sets weights by hand as before. Weights the professor sets in Canvas later replace a syllabus setup. A syllabus that can't be found or read never fails the sync. The daily background sync does not read syllabi.
+
 - **Method**: `POST`
 - **Path**: `/api/canvas/sync`
 
@@ -1538,7 +1540,7 @@ curl -i -X DELETE "http://localhost:3000/api/courses/course-id/grades?assignment
 
 ### `GET /api/courses/grade-setups`
 
-Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, and `"student"` means the student confirmed it by hand on the Weights page.
+Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, `"syllabus"` means the sync confirmed weights it read from the syllabus the professor posted on Canvas, and `"student"` means the student confirmed it by hand on the Weights page.
 
 - **Method**: `GET`
 - **Path**: `/api/courses/grade-setups`
@@ -1597,7 +1599,7 @@ curl -i http://localhost:3000/api/courses/grade-setups \
 
 ### `POST /api/courses/[courseId]/syllabus`
 
-Extracts the text of a syllabus PDF and saves it for one of the student's current courses. The PDF itself is never stored; only the extracted text and metadata are. Repeating the request replaces the saved syllabus with the new upload.
+Extracts the text of a syllabus PDF and saves it for one of the student's current courses. The PDF itself is never stored; only the extracted text and metadata are. Repeating the request replaces the saved syllabus with the new upload. An uploaded syllabus is the student's own: the Canvas sync never replaces it with one it finds on Canvas, and never confirms weights from it.
 
 - **Method**: `POST`
 - **Path**: `/api/courses/[courseId]/syllabus`
@@ -1774,7 +1776,7 @@ curl -i http://localhost:3000/api/courses/course-id \
 
 ### `GET /api/courses/[courseId]/grade`
 
-Returns the overall grade for one of the student's current courses and, when the course is graded by category, the grade inside each category so the student can see what is pulling the grade down. Which engine produced the grade comes back as `engine`: `weighted` when a confirmed setup with usable category weights was used, `points` otherwise (no confirmed setup, or one whose categories carry no usable weight — the weighted math would be impossible). A points grade has an empty `breakdown`; a points course has no categories.
+Returns the overall grade for one of the student's current courses and, when the course is graded by category, the grade inside each category so the student can see what is pulling the grade down. Which engine produced the grade comes back as `engine`: `weighted` when a confirmed setup with usable category weights was used, `points` otherwise (no confirmed setup, or one whose categories carry no usable weight — the weighted math would be impossible). A points grade has an empty `breakdown`; a points course has no categories. `setupSource` says who confirmed the setup: `"student"`, `"canvas"` (the professor's Canvas weights), or `"syllabus"` (weights the sync read from the syllabus on Canvas, which the student should check); it is `null` when no setup is confirmed.
 
 A final exam weight is graded as its own category for the picked final: before the engine runs, the picked assignment (`finalExamAssignmentId` in the saved class details) is moved out of its mapped category, and the final exam weight becomes a `Final exam` category — added to an existing `Final exam` or `Final` category when the setup already has one. This can turn a previously points-graded setup weighted: a setup whose only positive weight was the final exam weight now has a usable category. A setup saved with no picked final has no such weight, so nothing moves.
 
@@ -1821,6 +1823,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "B",
   "grade": { "status": "calculated", "percentage": 80.4 },
@@ -1864,6 +1867,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": false,
+  "setupSource": null,
   "engine": "points",
   "letter": null,
   "grade": { "status": "calculated", "percentage": 75 },
@@ -1887,6 +1891,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": null,
   "grade": { "status": "insufficient-data" },
@@ -1917,6 +1922,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "A",
   "grade": { "status": "calculated", "percentage": 102 },
@@ -1959,6 +1965,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": null,
   "grade": { "status": "unsupported", "reason": "negative-score" },
@@ -1982,6 +1989,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "B",
   "grade": { "status": "calculated", "percentage": 80 },

@@ -15,6 +15,7 @@ const {
   mockImportCalendarAssignments,
   mockGetCalendarFeedUrl,
   mockApplyCanvasSetup,
+  mockApplySyllabusSetup,
 } = vi.hoisted(() => ({
   mockFindMany: vi.fn(),
   mockUserFindUnique: vi.fn(),
@@ -30,6 +31,7 @@ const {
   mockImportCalendarAssignments: vi.fn(),
   mockGetCalendarFeedUrl: vi.fn(),
   mockApplyCanvasSetup: vi.fn(),
+  mockApplySyllabusSetup: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -61,6 +63,8 @@ vi.mock("./grades", () => ({ importGrades: mockImportGrades }));
 vi.mock("./calendar-assignments", () => ({ importCalendarAssignments: mockImportCalendarAssignments }));
 
 vi.mock("./canvas-setup", () => ({ applyCanvasSetup: mockApplyCanvasSetup }));
+
+vi.mock("./syllabus-setup", () => ({ applySyllabusSetup: mockApplySyllabusSetup }));
 
 import { CanvasError } from "@/lib/canvas";
 import { CalendarFeedError } from "@/lib/calendar-feed";
@@ -105,6 +109,8 @@ describe("syncUser", () => {
     mockGetCalendarFeedUrl.mockResolvedValue(null);
     mockApplyCanvasSetup.mockReset();
     mockApplyCanvasSetup.mockResolvedValue(undefined);
+    mockApplySyllabusSetup.mockReset();
+    mockApplySyllabusSetup.mockResolvedValue("applied");
     vi.setSystemTime(new Date(CLOCKS_AT));
     vi.stubGlobal("fetch", vi.fn());
   });
@@ -362,5 +368,37 @@ describe("syncUser", () => {
       where: { course: { userId: USER_ID, isCurrent: true }, grade: { score: { not: null }, isManual: false } },
       select: { id: true, grade: { select: { score: true } } },
     });
+  });
+  it("reads syllabi only when the caller allows it, sharing one budget across courses", async () => {
+    mockImportCourses.mockResolvedValue({ imported: 2, skipped: 0, courseIds: ["c1", "c2"] });
+    mockFindMany.mockResolvedValue([storedCourse("course-1"), storedCourse("course-2")]);
+    mockImportAssignmentGroups.mockResolvedValue({ imported: 0 });
+    mockImportAssignments.mockResolvedValue({ imported: 0, skipped: 0 });
+    mockImportGrades.mockResolvedValue({ imported: 0, skipped: 0 });
+
+    await syncUser(USER_ID);
+    expect(mockApplySyllabusSetup).not.toHaveBeenCalled();
+
+    await syncUser(USER_ID, { syllabusReads: 2 });
+    expect(mockApplySyllabusSetup).toHaveBeenCalledTimes(2);
+    const budgets = mockApplySyllabusSetup.mock.calls.map((call) => call[3]);
+    expect(budgets[0]).toBe(budgets[1]);
+    expect(mockApplySyllabusSetup).toHaveBeenCalledWith(
+      CREDENTIALS,
+      expect.objectContaining({ id: "course-1", canvasId: "canvas-1" }),
+      USER_ID,
+      expect.objectContaining({ readsLeft: expect.any(Number) }),
+    );
+  });
+
+  it("a syllabus step that throws never fails the sync", async () => {
+    mockImportCourses.mockResolvedValue({ imported: 1, skipped: 0, courseIds: ["c1"] });
+    mockFindMany.mockResolvedValue([storedCourse("course-1")]);
+    mockImportAssignmentGroups.mockResolvedValue({ imported: 0 });
+    mockImportAssignments.mockResolvedValue({ imported: 0, skipped: 0 });
+    mockImportGrades.mockResolvedValue({ imported: 0, skipped: 0 });
+    mockApplySyllabusSetup.mockRejectedValue(new Error("pdf exploded"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(syncUser(USER_ID, { syllabusReads: 1 })).resolves.toMatchObject({ courses: 1 });
   });
 });
