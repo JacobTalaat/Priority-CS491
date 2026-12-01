@@ -8,8 +8,8 @@ export type OpenWorkItem = {
   htmlUrl?: string | null;
   dueAt: Date | null;
   share: number | null;
-  // Hours are not stored yet: PR-124 makes a plan's total the hours, and the
-  // score already divides by them.
+  // The saved AI plan's total, in hours, when that plan still matches the
+  // assignment's inputs; the score divides by it (default 1 when null).
   hours: number | null;
   graded: boolean;
 };

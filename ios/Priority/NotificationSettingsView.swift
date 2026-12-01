@@ -2,6 +2,7 @@ import SwiftUI
 
 // The same choices as the website's Notification preferences.
 struct NotificationSettingsView: View {
+    @EnvironmentObject private var notifications: NotificationsModel
     @StateObject private var model: NotificationSettingsModel
 
     init(auth: AuthModel) {
@@ -10,6 +11,17 @@ struct NotificationSettingsView: View {
 
     var body: some View {
         List {
+            if notifications.status == .denied {
+                Section {
+                    NoticeText(text: "Notifications are off for Priority on this iPhone.")
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                }
+                .listRowBackground(Theme.surface)
+            }
             if let notice = model.notice {
                 NoticeText(text: notice)
                     .listRowBackground(Theme.surface)

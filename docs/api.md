@@ -2039,7 +2039,11 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
 
 ### `POST /api/assignments/[assignmentId]/plan`
 
-Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. Nothing about the plan is saved; ask again any time. The due date in the prompt is rendered in `America/New_York` campus time.
+Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. The due date in the prompt is rendered in `America/New_York` campus time.
+
+One AI call per assignment content: the plan is saved in full per student per assignment, together with a hash of a cache version plus the exact inputs it was made from (title, description, due date, and points). `hoursAvailable` is never part of the hash: the AI always plans the whole assignment without the tonight cap, and the response is then sliced for tonight locally. A request whose hash matches the saved plan is answered from the cache with `cached: true` and never reaches the AI — including requests that only change tonight's hours. A request whose hash does not match makes a new AI call whose plan replaces the saved one and answers `cached: false`. A failed AI call never touches the saved plan, and a saved plan that costs nothing to write back is returned even if saving it fails. Two requests that arrive at the same moment in the same server process for the same inputs share one AI call; a duplicate across server instances is rare and accepted — each student still gets a valid plan.
+
+For tonight, the steps are taken in order while the running total fits `hoursAvailable` (at most 12 hours, at least half an hour); the first step is always kept so tonight has somewhere to start even when it alone overruns. The whole plan stays in `planTotalMinutes` and what is left for later nights in `remainingSteps`. The saved plan's `totalMinutes` is the `hours` the `GET /api/today` ranking divides each item's grade share by, while the saved plan's hash still matches the assignment.
 
 - **Method**: `POST`
 - **Path**: `/api/assignments/[assignmentId]/plan`
@@ -2048,7 +2052,7 @@ Asks the AI to break one of the student's current-course assignments into 3 to 7
 
 JSON body with:
 
-- `hoursAvailable` (number, optional, between 0.5 and 12) — the hours the student has tonight. When given, the plan's steps must total no more than that time; when omitted, only the per-step bounds apply. The body itself is optional.
+- `hoursAvailable` (number, optional, between 0.5 and 12) — the hours the student has tonight. It caps nothing on the AI side; it only picks tonight's slice of the saved plan. The body itself is optional.
 
 ```bash
 curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
@@ -2059,7 +2063,7 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 
 **Response**
 
-`200` — the plan, with `totalMinutes` equal to the sum of the step minutes:
+`200` — the plan for tonight, with `totalMinutes` equal to the sum of the returned step minutes, `planTotalMinutes` the whole saved plan, `remainingSteps` how many steps are left for later nights, and `cached` telling whether the plan came from the saved plan or a fresh AI call. Without `hoursAvailable`, tonight's steps are the whole plan:
 
 ```json
 {
@@ -2068,7 +2072,22 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
     { "title": "Draft the two-page outline", "minutes": 45 },
     { "title": "Review the sources and submit", "minutes": 20 }
   ],
-  "totalMinutes": 80
+  "totalMinutes": 80,
+  "planTotalMinutes": 80,
+  "remainingSteps": 0,
+  "cached": false
+}
+```
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief and pick a topic", "minutes": 15 }
+  ],
+  "totalMinutes": 15,
+  "planTotalMinutes": 80,
+  "remainingSteps": 2,
+  "cached": true
 }
 ```
 
@@ -2117,6 +2136,62 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 ```json
 {
   "error": "Priority couldn't turn this assignment into steps right now. Try again in a little while."
+}
+```
+
+### `GET /api/assignments/[assignmentId]/plan`
+
+Returns the student's saved full plan for one of their current-course assignments: the plan of the last `POST` that succeeded. This route never calls the AI and never slices by tonight's hours. Ownership rules are identical to the `POST`: the assignment must belong to a current course of this student.
+
+- **Method**: `GET`
+- **Path**: `/api/assignments/[assignmentId]/plan`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i http://localhost:3000/api/assignments/assignment-id/plan \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the saved full plan, always `cached: true`:
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief and pick a topic", "minutes": 15 },
+    { "title": "Draft the two-page outline", "minutes": 45 },
+    { "title": "Review the sources and submit", "minutes": 20 }
+  ],
+  "totalMinutes": 80,
+  "cached": true
+}
+```
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`404` — the assignment does not belong to a current course of this student:
+
+```json
+{
+  "error": "Assignment not found."
+}
+```
+
+`404` — the assignment is theirs, but no `POST` has ever succeeded for it:
+
+```json
+{
+  "error": "No plan yet."
 }
 ```
 
@@ -2538,7 +2613,7 @@ Field meanings:
 - `dueDay` — the item's due calendar day, `YYYY-MM-DD` in America/New_York, `null` for undated work. Overdue work keeps its real day here even though it ranks within today.
 - `overdue` — true when the due time has passed.
 - `share` — the item's share of the final grade in percent, `null` when the course's grading setup does not put it in the math yet.
-- `hours` — the stored work estimate, `null` when nothing has stored one.
+- `hours` — the work estimate from the student's saved plan's total (see `POST /api/assignments/[assignmentId]/plan`) while that plan's hash still matches the assignment, `null` when no plan exists or the saved plan no longer matches the assignment's current inputs (a Canvas edit the plan has not caught up with yet).
 - `estimated` — `false` when `hours` is `null`; the plan fills such an item in as 1 hour, the same default the ranking's score divides by.
 - `score` — `share` divided by the hours used (`null` hours count as 1), or `null` when `share` is unknown.
 - `reason` — one one-line summary of why the item ranks where it does: when it is due, how much of the grade it carries, how long it takes, and any letter-cutoff risk.
@@ -2559,7 +2634,7 @@ Field meanings:
 
 Without `?hours`, every item is returned and `hoursFilter` is `null`.
 
-Until work estimates are stored (a later plan ticket), every item is unestimated, so each one counts as 1 hour and `?hours=N` returns the first `N` ranked items unchanged.
+The `hours` each item carries come from its saved plan's `totalMinutes` (see `POST /api/assignments/[assignmentId]/plan`) while the plan still matches the assignment, so planned items are billed their real estimate both here and in the ranking; items without a matching plan count as 1 hour and `?hours=N` returns the first `N` ranked items unchanged. A plan query that fails never takes Today down: the list ranks on its other signals.
 
 `400` — the `hours` query is not a number between 0.5 and 12, or given more than once:
 
@@ -2847,8 +2922,6 @@ curl -i -X DELETE http://localhost:3000/api/devices \
 }
 ```
 
-`400` — the body is not JSON, or the token did not validate:
-
 ```json
 {
   "error": "Device token must be a hex string of 32 to 400 characters."
@@ -2860,6 +2933,68 @@ curl -i -X DELETE http://localhost:3000/api/devices \
 ```json
 {
   "error": "Unauthorized"
+}
+```
+
+### `POST /api/devices/test`
+
+Sends one fixed Apple push test message ({ "title": "Priority", "body": "Notifications are on.", "url": "/today" }) to the caller's most recently updated registered device and reports the counts, each 0 or 1. `removed` counts the device token deleted because Apple answered 410, or 400 with a reason that says the token or topic is gone; everything else that does not reach the device is counted under `failed`. The limit of three calls per user per 10 minutes is shared with `POST /api/push/test` and counted per server instance (in memory), so it resets on deploy/restart; `Retry-After` carries the seconds remaining.
+
+The server must have Apple push configured for this route to work: it needs the `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY` and `APNS_BUNDLE_ID` environment variables (see `.env.example`). Without them it always answers `503`, and nothing about web push changes.
+
+- **Method**: `POST`
+- **Path**: `/api/devices/test`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i -X POST http://localhost:3000/api/devices/test \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the push went out; `sent` is 1 when Apple accepted the delivery, `failed` is 1 when it did not but the registration can still succeed later, and `removed` is 1 when the token was deleted:
+
+```json
+{
+  "sent": 1,
+  "failed": 0,
+  "removed": 0
+}
+```
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`404` — the caller has no registered device yet:
+
+```json
+{
+  "error": "No registered iPhone. Open the app and allow notifications first."
+}
+```
+
+`429` — more than three test sends in 10 minutes (with `POST /api/push/test` against the shared limit); `Retry-After` carries the seconds remaining:
+
+```json
+{
+  "error": "Too many test notifications. Try again later."
+}
+```
+
+`503` — Apple push is not configured on this server:
+
+```json
+{
+  "error": "Apple push is not set up on this server."
 }
 ```
 
