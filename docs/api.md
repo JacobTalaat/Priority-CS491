@@ -1776,7 +1776,7 @@ curl -i http://localhost:3000/api/courses/course-id \
 
 ### `GET /api/courses/[courseId]/grade`
 
-Returns the overall grade for one of the student's current courses and, when the course is graded by category, the grade inside each category so the student can see what is pulling the grade down. Which engine produced the grade comes back as `engine`: `weighted` when a confirmed setup with usable category weights was used, `points` otherwise (no confirmed setup, or one whose categories carry no usable weight — the weighted math would be impossible). A points grade has an empty `breakdown`; a points course has no categories.
+Returns the overall grade for one of the student's current courses and, when the course is graded by category, the grade inside each category so the student can see what is pulling the grade down. Which engine produced the grade comes back as `engine`: `weighted` when a confirmed setup with usable category weights was used, `points` otherwise (no confirmed setup, or one whose categories carry no usable weight — the weighted math would be impossible). A points grade has an empty `breakdown`; a points course has no categories. `setupSource` says who confirmed the setup: `"student"`, `"canvas"` (the professor's Canvas weights), or `"syllabus"` (weights the sync read from the syllabus on Canvas, which the student should check); it is `null` when no setup is confirmed.
 
 A final exam weight is graded as its own category for the picked final: before the engine runs, the picked assignment (`finalExamAssignmentId` in the saved class details) is moved out of its mapped category, and the final exam weight becomes a `Final exam` category — added to an existing `Final exam` or `Final` category when the setup already has one. This can turn a previously points-graded setup weighted: a setup whose only positive weight was the final exam weight now has a usable category. A setup saved with no picked final has no such weight, so nothing moves.
 
@@ -1823,6 +1823,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "B",
   "grade": { "status": "calculated", "percentage": 80.4 },
@@ -1866,6 +1867,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": false,
+  "setupSource": null,
   "engine": "points",
   "letter": null,
   "grade": { "status": "calculated", "percentage": 75 },
@@ -1889,6 +1891,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": null,
   "grade": { "status": "insufficient-data" },
@@ -1919,6 +1922,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "A",
   "grade": { "status": "calculated", "percentage": 102 },
@@ -1961,6 +1965,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": null,
   "grade": { "status": "unsupported", "reason": "negative-score" },
@@ -1984,6 +1989,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "B",
   "grade": { "status": "calculated", "percentage": 80 },
