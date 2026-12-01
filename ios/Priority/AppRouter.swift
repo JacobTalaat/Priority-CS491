@@ -49,6 +49,17 @@ enum NotificationRoute: Equatable {
     }
 }
 
+// The widget's URL. Only priority:///today counts; a host or any other path
+// is ignored, including the app's other screens.
+enum WidgetURL {
+    static func route(_ url: URL) -> NotificationRoute? {
+        guard url.scheme?.lowercased() == "priority" else { return nil }
+        if let host = url.host, !host.isEmpty { return nil }
+        guard url.path == "/today" else { return nil }
+        return .today
+    }
+}
+
 // Which tab and class page are showing. It lives above the signed-in screens
 // so a tap that launches the app is kept until the session is restored.
 @MainActor
@@ -57,6 +68,14 @@ final class AppRouter: ObservableObject {
     @Published var classPath: [ClassLink] = []
     // Changes when a notification opens Today, so the list reloads.
     @Published private(set) var todayVisit = 0
+
+    // A widget tap is priority:///today and nothing else. Another scheme, host,
+    // or path is ignored. While signed out the window still shows log-in; this
+    // only records the tab for after the session is restored.
+    func open(url: URL) {
+        guard WidgetURL.route(url) == .today else { return }
+        open(.today)
+    }
 
     func open(_ route: NotificationRoute) {
         switch route {

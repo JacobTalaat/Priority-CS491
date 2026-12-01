@@ -19,6 +19,7 @@ struct PriorityApp: App {
                 APIClient(config: config, urlSession: URLSession(configuration: .ephemeral))
             }
         )
+        authModel.snapshots = LiveTodaySnapshots()
         _model = StateObject(wrappedValue: authModel)
         _notifications = StateObject(wrappedValue: notifications)
         authModel.signingOutHook = { [weak notifications] in notifications?.beginSigningOut() }
@@ -45,6 +46,9 @@ struct PriorityApp: App {
                 }
             }
             .task { model.restoreSession() }
+            // priority:///today records Today for when the session is up. Any
+            // other URL is ignored, and a signed-out launch stays on log-in.
+            .onOpenURL { url in appDelegate.router.open(url: url) }
             .onChange(of: model.state) { before, after in
                 if before == .signedIn, after == .signedOut { appDelegate.router.reset() }
                 // Restore and log in both land here, the only moments asking

@@ -20,6 +20,20 @@
                ReferencedContainer = "container:Priority.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "7A1F00000000000000000023"
+               BuildableName = "PriorityWidget.appex"
+               BlueprintName = "PriorityWidget"
+               ReferencedContainer = "container:Priority.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

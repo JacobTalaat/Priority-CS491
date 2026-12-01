@@ -114,6 +114,12 @@ final class TodayModel: ObservableObject {
 
     private let api: any TodayAPI
     private let undoSeconds: Double
+    private let snapshots: (any TodaySnapshotStoring)?
+    // Captured when a list is requested. A sign-out or a new account bumps it,
+    // and a response from the old session must not write the widget snapshot.
+    private let epoch: () -> Int
+    private let isSignedIn: () -> Bool
+    private let now: () -> Date
     private var generatedAt = ""
     // Rows marked done whose Done hasn't saved yet. Every list response is
     // filtered through this, so a reload that started before the Done saved
@@ -124,9 +130,20 @@ final class TodayModel: ObservableObject {
     private var undoTimer: Task<Void, Never>?
     private var loadGeneration = 0
 
-    init(api: any TodayAPI, undoSeconds: Double = TodayModel.undoSeconds) {
+    init(
+        api: any TodayAPI,
+        undoSeconds: Double = TodayModel.undoSeconds,
+        snapshots: (any TodaySnapshotStoring)? = nil,
+        epoch: @escaping () -> Int = { 0 },
+        isSignedIn: @escaping () -> Bool = { true },
+        now: @escaping () -> Date = { Date() }
+    ) {
         self.api = api
         self.undoSeconds = undoSeconds
+        self.snapshots = snapshots
+        self.epoch = epoch
+        self.isSignedIn = isSignedIn
+        self.now = now
     }
 
     // Shows the spinner only when there is nothing on screen yet; with a list
@@ -134,12 +151,15 @@ final class TodayModel: ObservableObject {
     func load() async {
         loadGeneration += 1
         let generation = loadGeneration
+        let capturedEpoch = epoch()
         if items.isEmpty, phase != .ready { phase = .loading }
         let response = await api.today()
         // A cancelled request comes back as "offline" but says nothing about the
-        // network; the next appearance loads again.
+        // network; the next appearance loads again. A session that ended while
+        // this was in flight must not publish that student's list.
         guard generation == loadGeneration, !Task.isCancelled else { return }
-        apply(response)
+        guard isSignedIn(), epoch() == capturedEpoch else { return }
+        apply(response, capturedEpoch: capturedEpoch)
     }
 
     // Pull to refresh: Sync now pulls fresh work from Canvas, then the list
@@ -165,7 +185,7 @@ final class TodayModel: ObservableObject {
         await load()
     }
 
-    private func apply(_ response: APIResponse) {
+    private func apply(_ response: APIResponse, capturedEpoch: Int) {
         switch response {
         case .ok(let data):
             guard let parsed = TodayResponse.parse(data) else {
@@ -175,6 +195,7 @@ final class TodayModel: ObservableObject {
             generatedAt = parsed.generatedAt
             items = parsed.items.filter { !hidden.contains($0.assignmentId) }
             phase = .ready
+            publishSnapshot(capturedEpoch: capturedEpoch)
         case .offline:
             show(problem: .offline)
         case .failed(_, let message):
@@ -195,9 +216,11 @@ final class TodayModel: ObservableObject {
 
     func markDone(_ item: TodayItem) {
         guard let index = items.firstIndex(of: item) else { return }
+        let capturedEpoch = epoch()
         notice = nil
         items.remove(at: index)
         hidden.insert(item.assignmentId)
+        publishSnapshot(capturedEpoch: capturedEpoch)
         let api = self.api
         let rank = index + 1
         let listGeneratedAt = generatedAt
@@ -212,6 +235,9 @@ final class TodayModel: ObservableObject {
             // An Undo tapped meanwhile owns what happens next.
             guard pendingDone[item.assignmentId] == request else { return }
             pendingDone[item.assignmentId] = nil
+            // The student may have signed out, or signed in as someone else,
+            // while Done was in flight. Their list is not this one's to write.
+            guard epoch() == capturedEpoch, isSignedIn() else { return }
             if case .ok = result {
                 // load() drops any reload still in flight, so every list applied
                 // from here on was read after the Done saved.
@@ -220,7 +246,7 @@ final class TodayModel: ObservableObject {
                 return
             }
             if result == .signedOut { return }
-            putBack(item, at: index)
+            putBack(item, at: index, capturedEpoch: capturedEpoch)
             if undoOffer?.item.assignmentId == item.assignmentId { clearUndo() }
             notice = TodayMessages.doneFailed(item.title, result)
         }
@@ -228,12 +254,13 @@ final class TodayModel: ObservableObject {
 
     func undo() async {
         guard let offer = undoOffer else { return }
+        let capturedEpoch = epoch()
         clearUndo()
         notice = nil
         // A reload from before this undo would take the row away again.
         loadGeneration += 1
         let item = offer.item
-        putBack(item, at: offer.index)
+        putBack(item, at: offer.index, capturedEpoch: capturedEpoch)
         let request = pendingDone[item.assignmentId]
         pendingDone[item.assignmentId] = nil
         // Wait for a Done still in flight: an undo that reached the server before
@@ -243,8 +270,10 @@ final class TodayModel: ObservableObject {
         if let request {
             if case .ok = await request.value {} else { doneSaved = false }
         }
+        guard epoch() == capturedEpoch, isSignedIn() else { return }
         if doneSaved {
             let result = await api.undo(item.assignmentId, requestId: UUID().uuidString)
+            guard epoch() == capturedEpoch, isSignedIn() else { return }
             if result == .signedOut { return }
             if case .ok = result {} else {
                 notice = TodayMessages.undoFailed(item.title, result)
@@ -253,11 +282,19 @@ final class TodayModel: ObservableObject {
         await load()
     }
 
-    private func putBack(_ item: TodayItem, at index: Int) {
+    private func putBack(_ item: TodayItem, at index: Int, capturedEpoch: Int) {
         hidden.remove(item.assignmentId)
         guard !items.contains(where: { $0.assignmentId == item.assignmentId }) else { return }
         items.insert(item, at: min(index, items.count))
         phase = .ready
+        publishSnapshot(capturedEpoch: capturedEpoch)
+    }
+
+    // The list just applied to the screen. A missing App Group container makes
+    // the save a no-op, so an unsigned or free-team build behaves as before.
+    private func publishSnapshot(capturedEpoch: Int) {
+        guard snapshots != nil, isSignedIn(), epoch() == capturedEpoch else { return }
+        snapshots?.save(TodaySnapshot.fromList(items, generatedAt: generatedAt, now: now()))
     }
 
     private func offerUndo(_ offer: UndoOffer) {

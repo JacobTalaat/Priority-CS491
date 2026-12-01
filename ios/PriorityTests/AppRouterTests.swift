@@ -52,6 +52,42 @@ final class AppRouterTests: XCTestCase {
         XCTAssertNotEqual(router.classPath, first)
     }
 
+    func testWidgetURLOpensToday() {
+        let router = AppRouter()
+        router.open(.course("c1"))
+        router.open(url: TodaySnapshot.openTodayURL)
+        XCTAssertEqual(router.tab, .today)
+        XCTAssertEqual(router.todayVisit, 1)
+        XCTAssertEqual(WidgetURL.route(TodaySnapshot.openTodayURL), .today)
+        XCTAssertEqual(WidgetURL.route(URL(string: "priority:///today?from=widget")!), .today)
+    }
+
+    // Anything but priority:///today is ignored, so a bad link cannot open
+    // another screen. The signed-out window stays on log-in either way.
+    func testWidgetURLIgnoresOtherHostsAndPaths() {
+        let router = AppRouter()
+        router.open(.course("c1"))
+        let bad = [
+            "priority://today",
+            "priority://evil/today",
+            "priority:///classes",
+            "priority:///classes/c1",
+            "priority:///today/extra",
+            "priority:///Today",
+            "priority:///",
+            "https://example.com/today",
+            "priority:///today/../classes",
+        ]
+        for raw in bad {
+            let url = URL(string: raw)!
+            XCTAssertNil(WidgetURL.route(url), raw)
+            router.open(url: url)
+            XCTAssertEqual(router.tab, .classes, raw)
+            XCTAssertEqual(router.classPath.map(\.courseId), ["c1"], raw)
+            XCTAssertEqual(router.todayVisit, 0, raw)
+        }
+    }
+
     func testOpeningTodayReloadsIt() {
         let router = AppRouter()
         router.open(.course("c1"))
