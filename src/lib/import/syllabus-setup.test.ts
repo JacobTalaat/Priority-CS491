@@ -71,7 +71,7 @@ describe("applySyllabusSetup", () => {
     expect(budget.readsLeft).toBe(1);
     expect(m.readSuggestions).toHaveBeenCalledWith("Homework 40% Exams 60%", "user-1");
     expect(m.syllabusCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ courseId: "course-1", source: "canvas", fingerprint: "text:abc#rules3" }),
+      data: expect.objectContaining({ courseId: "course-1", source: "canvas", fingerprint: "text:abc#rules5" }),
     });
     expect(m.setupCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -106,7 +106,7 @@ describe("applySyllabusSetup", () => {
   });
 
   it("doesn't read the same syllabus twice", async () => {
-    m.courseFindUnique.mockResolvedValue(courseRow({ syllabus: { source: "canvas", fingerprint: "text:abc#rules3" } }));
+    m.courseFindUnique.mockResolvedValue(courseRow({ syllabus: { source: "canvas", fingerprint: "text:abc#rules5" } }));
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 2 })).resolves.toBe("unchanged");
     expect(m.readSuggestions).not.toHaveBeenCalled();
   });
@@ -114,7 +114,7 @@ describe("applySyllabusSetup", () => {
   it("places assignments posted after the syllabus was read, without reading it again", async () => {
     m.courseFindUnique.mockResolvedValue(
       courseRow({
-        syllabus: { source: "canvas", fingerprint: "text:abc#rules3" },
+        syllabus: { source: "canvas", fingerprint: "text:abc#rules5" },
         gradeSetup: {
           source: "syllabus",
           categories: SUGGESTIONS.categories,
@@ -145,7 +145,7 @@ describe("applySyllabusSetup", () => {
   it("leaves an unchanged setup alone when nothing new was posted", async () => {
     m.courseFindUnique.mockResolvedValue(
       courseRow({
-        syllabus: { source: "canvas", fingerprint: "text:abc#rules3" },
+        syllabus: { source: "canvas", fingerprint: "text:abc#rules5" },
         gradeSetup: {
           source: "syllabus",
           categories: SUGGESTIONS.categories,
@@ -165,7 +165,7 @@ describe("applySyllabusSetup", () => {
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 2 })).resolves.toBe("applied");
     expect(m.readSuggestions).toHaveBeenCalledTimes(1);
     expect(m.syllabusUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ fingerprint: "text:abc#rules3" }) }),
+      expect.objectContaining({ data: expect.objectContaining({ fingerprint: "text:abc#rules5" }) }),
     );
   });
 
@@ -221,7 +221,7 @@ describe("applySyllabusSetup", () => {
     m.readPdf.mockResolvedValue({ ok: true, text: "docx text", pageCount: 1 });
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 1 })).resolves.toBe("applied");
     const saved = m.syllabusCreate.mock.calls[0][0].data.fingerprint as string;
-    expect(saved).toMatch(/^content:[0-9a-f]{32}#rules3$/);
+    expect(saved).toMatch(/^content:[0-9a-f]{32}#rules5$/);
 
     // The same bytes on the next sync aren't read again.
     m.courseFindUnique.mockResolvedValue(courseRow({ syllabus: { source: "canvas", fingerprint: saved }, gradeSetup: { source: "syllabus" } }));

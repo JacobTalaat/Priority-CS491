@@ -141,4 +141,49 @@ describe("parseGradeSetup", () => {
       parseGradeSetup({ ...VALID_SETUP, unsupportedRules: Array.from({ length: 21 }, () => "drop one") }),
     ).toMatchObject({ ok: false });
   });
+
+  describe("extra credit", () => {
+    const base = {
+      assignmentMappings: [],
+      finalExamWeight: 0,
+      cutoffs: {},
+      classDetails: {},
+    };
+
+    it("leaves extra credit out of the must-total-100 check and keeps the flag", () => {
+      const parsed = parseGradeSetup({
+        ...base,
+        categories: [
+          { name: "Work", weight: 100 },
+          { name: "Bonus", weight: 5, extraCredit: true },
+        ],
+      });
+      expect(parsed.ok && parsed.data.categories).toEqual([
+        { name: "Work", weight: 100 },
+        { name: "Bonus", weight: 5, extraCredit: true },
+      ]);
+    });
+
+    it("still requires the other categories to total 100", () => {
+      expect(
+        parseGradeSetup({ ...base, categories: [{ name: "Work", weight: 95 }, { name: "Bonus", weight: 5, extraCredit: true }] }).ok,
+      ).toBe(false);
+    });
+
+    it("needs at least one category that isn't extra credit", () => {
+      expect(parseGradeSetup({ ...base, categories: [{ name: "Bonus", weight: 100, extraCredit: true }] })).toEqual({
+        ok: false,
+        error: "Add at least one category that isn't extra credit.",
+      });
+    });
+
+    it("drops a false flag so ordinary categories stay name and weight", () => {
+      const parsed = parseGradeSetup({ ...base, categories: [{ name: "Work", weight: 100, extraCredit: false }] });
+      expect(parsed.ok && parsed.data.categories).toEqual([{ name: "Work", weight: 100 }]);
+    });
+
+    it("rejects a flag that isn't true or false", () => {
+      expect(parseGradeSetup({ ...base, categories: [{ name: "Work", weight: 100, extraCredit: "yes" }] }).ok).toBe(false);
+    });
+  });
 });

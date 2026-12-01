@@ -92,7 +92,7 @@
 
 .categoryRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.4fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 0.4fr) auto auto;
   align-items: end;
   gap: 12px;
 }
@@ -228,7 +228,8 @@
     grid-template-columns: minmax(0, 1fr) minmax(100px, 0.5fr);
   }
 
-  .categoryRow > button {
+  .categoryRow > button,
+  .categoryRow > .extraCreditToggle {
     grid-column: 1 / -1;
     justify-self: start;
   }
@@ -237,4 +238,14 @@
     grid-template-columns: 1fr;
     gap: 8px;
   }
+}
+
+.extraCreditToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  white-space: nowrap;
 }

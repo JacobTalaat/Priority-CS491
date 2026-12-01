@@ -102,6 +102,50 @@ describe("resolveWeightPrecedence when Canvas gives no weights (null or 0)", () 
 });
 
 describe("resolveWeightPrecedence with Canvas weights", () => {
+  it("a weight borrowed from the syllabus keeps its extra-credit flag", () => {
+    const result = resolveWeightPrecedence({
+      current: currentForm({ categories: [], assignmentMappings: {} }),
+      suggestedCategories: [
+        { name: "Homework", weight: 65 },
+        { name: "Final", weight: 35 },
+        { name: "Activities", weight: 5, extraCredit: true },
+      ],
+      suggestedFinalExamWeight: 0,
+      canvasGroups: [
+        { name: "Homework", groupWeight: 65 },
+        { name: "Final", groupWeight: null },
+        { name: "Activities", groupWeight: null },
+      ],
+      canvasAssignments: [],
+    });
+    expect(result.categories).toEqual([
+      { name: "Homework", weight: "65" },
+      { name: "Final", weight: "35" },
+      { name: "Activities", weight: "5", extraCredit: true },
+    ]);
+    const regularTotal = result.categories
+      .filter((category) => category.extraCredit !== true)
+      .reduce((sum, category) => sum + Number(category.weight), 0);
+    expect(regularTotal).toBe(100);
+  });
+
+  it("complete Canvas weights stay authoritative and ordinary categories stay unflagged", () => {
+    const result = resolveWeightPrecedence({
+      current: currentForm(),
+      suggestedCategories: [
+        { name: "Homework", weight: 10, extraCredit: true },
+        { name: "Projects", weight: 90 },
+      ],
+      suggestedFinalExamWeight: 0,
+      canvasGroups: completeCanvas,
+      canvasAssignments: [],
+    });
+    expect(result.categories).toEqual([
+      { name: "Homework", weight: "40" },
+      { name: "Projects", weight: "60" },
+    ]);
+  });
+
   const partialCanvas: CanvasGroup[] = [
     { name: "Homework", groupWeight: 40 },
     { name: "Exams", groupWeight: null },

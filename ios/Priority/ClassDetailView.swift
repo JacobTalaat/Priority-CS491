@@ -122,7 +122,7 @@ struct ClassDetailView: View {
                             .font(.body.weight(.semibold))
                             .foregroundStyle(Theme.foreground)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(ClassFormat.percent(category.weight)) of grade")
+                        Text(ClassFormat.weightLabel(category))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(Theme.secondary)
                     }

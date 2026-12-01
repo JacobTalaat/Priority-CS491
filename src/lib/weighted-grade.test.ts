@@ -402,4 +402,48 @@ describe("stored setup to engine handoff", () => {
       percentage: 90,
     });
   });
+
+  it("adds extra credit on top of the 100 instead of scaling it in", () => {
+    const setup = makeSetup(
+      [
+        { name: "Homework", weight: 40 },
+        { name: "Exams", weight: 60 },
+        { name: "In-class activities", weight: 5, extraCredit: true },
+      ],
+      [
+        { assignmentId: "hw", category: "Homework" },
+        { assignmentId: "exam", category: "Exams" },
+        { assignmentId: "activity", category: "In-class activities" },
+      ],
+    );
+    // 100% homework, 90% exams = 94, plus full extra credit 5 = 99.
+    expect(
+      calculateWeightedGrade(setup, [makeAssignment("hw", 10, 10), makeAssignment("exam", 100, 90), makeAssignment("activity", 10, 10)]),
+    ).toEqual({ status: "calculated", percentage: 99 });
+    // Half the extra credit adds half its weight.
+    expect(
+      calculateWeightedGrade(setup, [makeAssignment("hw", 10, 10), makeAssignment("exam", 100, 90), makeAssignment("activity", 10, 5)]),
+    ).toEqual({ status: "calculated", percentage: 96.5 });
+  });
+
+  it("lets a grade pass 100 with extra credit", () => {
+    const setup = makeSetup(
+      [{ name: "Work", weight: 100 }, { name: "Bonus", weight: 5, extraCredit: true }],
+      [{ assignmentId: "w", category: "Work" }, { assignmentId: "b", category: "Bonus" }],
+    );
+    expect(calculateWeightedGrade(setup, [makeAssignment("w", 10, 10), makeAssignment("b", 1, 1)])).toEqual({
+      status: "calculated",
+      percentage: 105,
+    });
+  });
+
+  it("is no grade when only extra credit is graded", () => {
+    const setup = makeSetup(
+      [{ name: "Work", weight: 100 }, { name: "Bonus", weight: 5, extraCredit: true }],
+      [{ assignmentId: "w", category: "Work" }, { assignmentId: "b", category: "Bonus" }],
+    );
+    expect(calculateWeightedGrade(setup, [makeAssignment("w", 10), makeAssignment("b", 1, 1)])).toEqual({
+      status: "insufficient-data",
+    });
+  });
 });

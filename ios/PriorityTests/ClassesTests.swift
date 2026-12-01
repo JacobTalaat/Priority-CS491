@@ -167,7 +167,7 @@ final class ClassFormatTests: XCTestCase {
         percentage: Double?, earned: Double = 0, possible: Double = 0, graded: Int = 0, ungraded: Int = 0
     ) -> ClassGradeResponse.Category {
         .init(category: "Homework", weight: 40, percentage: percentage, pointsEarned: earned,
-              pointsPossible: possible, gradedCount: graded, ungradedCount: ungraded)
+              pointsPossible: possible, gradedCount: graded, ungradedCount: ungraded, extraCredit: nil)
     }
 
     // The sentences in src/lib/class-page.ts.
@@ -202,6 +202,19 @@ final class ClassFormatTests: XCTestCase {
         XCTAssertNil(data.setupSource)
         XCTAssertEqual(ClassFormat.weightedNote(source: nil), "Weighted by the grade setup you confirmed.")
         XCTAssertEqual(ClassFormat.weightedNote(source: "canvas"), "Weighted by your professor's Canvas weights.")
+    }
+
+    @MainActor func testExtraCreditCategoryReadsAsABonus() async {
+        let api = APIFake()
+        api.set("GET api/courses/c1/grade", gradeJSON(
+            grade: #"{"status":"calculated","percentage":103}"#,
+            breakdown: #"[{"category":"Work","weight":100,"percentage":100,"pointsEarned":10,"pointsPossible":10,"gradedCount":1,"ungradedCount":0},{"category":"Bonus","weight":5,"percentage":60,"pointsEarned":3,"pointsPossible":5,"gradedCount":1,"ungradedCount":0,"extraCredit":true}]"#
+        ))
+        let model = ClassDetailModel(courseId: "c1", api: api)
+        await model.load()
+        guard case .ready(let data) = model.phase else { return XCTFail("not ready") }
+        XCTAssertEqual(data.breakdown.map(ClassFormat.weightLabel), ["100% of grade", "Up to +5% extra credit"])
+        XCTAssertEqual(data.grade, .calculated(103))
     }
 
     func testPercentKeepsAtMostOneDecimal() {

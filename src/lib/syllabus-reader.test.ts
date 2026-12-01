@@ -395,4 +395,37 @@ describe("readSyllabusSuggestions", () => {
     expect(!failed.ok && failed.error).not.toContain("model");
     expect(!failed.ok && failed.error).not.toContain("SK-SENTINEL-AI-KEY");
   });
+
+describe("extra credit in a syllabus read", () => {
+  it("keeps an extra credit category flagged and out of the final exam total check", () => {
+    const parsed = parseSyllabusSuggestions(
+      JSON.stringify({
+        categories: [
+          { name: "Assignments", weight: 65, extraCredit: false },
+          { name: "Final Exam", weight: 35, extraCredit: false },
+          { name: "In-class activities", weight: 5, extraCredit: true },
+        ],
+        finalExamWeight: 35,
+        cutoffs: {},
+        latePolicy: null,
+        officeHours: null,
+        contacts: [],
+        unsupportedRules: [],
+      }),
+    );
+    expect(parsed?.categories).toEqual([
+      { name: "Assignments", weight: 65 },
+      { name: "Final Exam", weight: 35 },
+      { name: "In-class activities", weight: 5, extraCredit: true },
+    ]);
+    // The regular categories already total 100, so the repeated final is dropped.
+    expect(parsed?.finalExamWeight).toBe(0);
+  });
+
+  it("asks the AI for extra credit as its own category", () => {
+    const [system] = buildSyllabusReaderMessages("Syllabus");
+    expect(system.content).toContain('"extraCredit": boolean');
+    expect(system.content).toContain("on top of the 100");
+  });
+});
 });

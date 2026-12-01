@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withFinalExamCategory, type GradeSetupPayload } from "./grade-setup";
+import { parseGradeSetup, withFinalExamCategory, type GradeSetupPayload } from "./grade-setup";
 import { calculateWeightedGrade } from "./weighted-grade";
 
 function setup(overrides: Partial<GradeSetupPayload> = {}): GradeSetupPayload {
@@ -135,4 +135,40 @@ describe("withFinalExamCategory with a Final category that holds other work", ()
       "Final exam (picked)",
     ]);
   });
+});
+
+describe("withFinalExamCategory with an extra-credit category of the same name", () => {
+  it.each(["Final", "Final exam"])(
+    "keeps the separate final weight regular instead of adding it to a bonus %s",
+    (bonusName) => {
+      const saved = setup({
+        categories: [
+          { name: "Work", weight: 80 },
+          { name: bonusName, weight: 5, extraCredit: true },
+        ],
+        assignmentMappings: [
+          { assignmentId: "work-1", category: "Work" },
+          { assignmentId: "final-1", category: bonusName },
+        ],
+        finalExamWeight: 20,
+      });
+      const parsed = parseGradeSetup(saved);
+      expect(parsed.ok).toBe(true);
+      const before = JSON.stringify(saved);
+
+      const folded = withFinalExamCategory(saved);
+      expect(JSON.stringify(saved)).toBe(before);
+      const bonus = folded.categories.find((category) => category.name === bonusName);
+      expect(bonus).toEqual({ name: bonusName, weight: 5, extraCredit: true });
+      const finalMapping = folded.assignmentMappings.find((mapping) => mapping.assignmentId === "final-1");
+      const regularFinal = folded.categories.find((category) => category.name === finalMapping!.category);
+      expect(regularFinal).toEqual({ name: finalMapping!.category, weight: 20 });
+
+      const grade = calculateWeightedGrade(folded, [
+        { id: "work-1", pointsPossible: 100, grade: { score: 100 } },
+        { id: "final-1", pointsPossible: 100, grade: { score: 0 } },
+      ]);
+      expect(grade).toEqual({ status: "calculated", percentage: 80 });
+    },
+  );
 });

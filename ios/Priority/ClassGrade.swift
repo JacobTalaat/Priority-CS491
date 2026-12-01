@@ -34,6 +34,8 @@ struct ClassGradeResponse: Decodable, Equatable {
         let pointsPossible: Double
         let gradedCount: Int
         let ungradedCount: Int
+        // A bonus on top of the 100; missing on ordinary categories and older servers.
+        let extraCredit: Bool?
     }
 
     let course: Course
@@ -86,6 +88,13 @@ enum ClassFormat {
 
     static func percent(_ value: Double) -> String {
         "\(number(value, maxDigits: 1))%"
+    }
+
+    // The website's wording for a category's weight on the class screen.
+    static func weightLabel(_ category: ClassGradeResponse.Category) -> String {
+        category.extraCredit == true
+            ? "Up to +\(percent(category.weight)) extra credit"
+            : "\(percent(category.weight)) of grade"
     }
 
     private static func points(_ value: Double) -> String {
