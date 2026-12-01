@@ -113,6 +113,23 @@ describe("applyCanvasSetup", () => {
     await expect(applyCanvasSetup(COURSE_ID)).rejects.toThrow("database unreachable");
   });
 
+  it("replaces a syllabus-read setup once Canvas states complete weights", async () => {
+    mockCourseFindUnique.mockResolvedValue(courseRow({ gradeSetup: canvasSetupRow({ source: "syllabus" }) }));
+    await applyCanvasSetup(COURSE_ID);
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockUpdateMany).toHaveBeenCalledWith({
+      where: { courseId: COURSE_ID, source: "syllabus" },
+      data: expect.objectContaining({ source: "canvas", categories: BUILT_SETUP.categories }),
+    });
+  });
+
+  it("keeps a syllabus-read setup when Canvas states no weights", async () => {
+    mockCourseFindUnique.mockResolvedValue(courseRow({ applyGroupWeights: false, gradeSetup: canvasSetupRow({ source: "syllabus" }) }));
+    await applyCanvasSetup(COURSE_ID);
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockDeleteMany).toHaveBeenCalledWith({ where: { courseId: COURSE_ID, source: "canvas" } });
+  });
+
   it("never touches a setup the student confirmed by hand", async () => {
     mockCourseFindUnique.mockResolvedValue(courseRow({ gradeSetup: canvasSetupRow({ source: "student", categories: [{ name: "Mine", weight: 100 }] }) }));
     await applyCanvasSetup(COURSE_ID);

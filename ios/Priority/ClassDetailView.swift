@@ -17,7 +17,7 @@ struct ClassDetailView: View {
         List {
             if let notice = model.notice {
                 NoticeText(text: notice)
-                    .listRowBackground(TodayView.surface)
+                    .listRowBackground(Theme.surface)
             }
             if case .ready(let data) = model.phase {
                 summary(data)
@@ -29,13 +29,14 @@ struct ClassDetailView: View {
                         }
                     } footer: {
                         Text("Weights, categories and class details are edited on the Priority website.")
+                            .foregroundStyle(Theme.secondary)
                     }
-                    .listRowBackground(TodayView.surface)
+                    .listRowBackground(Theme.surface)
                 }
             }
         }
         .scrollContentBackground(.hidden)
-        .background(TodayView.background)
+        .background(Theme.background)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await Task { await model.load() }.value }
@@ -53,7 +54,7 @@ struct ClassDetailView: View {
         switch model.phase {
         case .loading:
             ProgressView("Loading this class…")
-                .foregroundStyle(TodayView.secondary)
+                .foregroundStyle(Theme.secondary)
         case .problem(let problem):
             ProblemView(problem: problem) { await model.load() }
         case .ready:
@@ -66,13 +67,13 @@ struct ClassDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(ClassFormat.subtitle(code: data.course.courseCode, term: data.course.term))
                     .font(.subheadline)
-                    .foregroundStyle(TodayView.secondary)
+                    .foregroundStyle(Theme.secondary)
                 switch data.grade {
                 case .calculated(let percentage):
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(ClassFormat.percent(percentage))
                             .font(.largeTitle.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.foreground)
                         if let letter = data.letter {
                             Text(letter)
                                 .font(.title2.weight(.semibold))
@@ -80,10 +81,10 @@ struct ClassDetailView: View {
                         }
                     }
                     Text(data.engine == "weighted"
-                         ? "Weighted by the grade setup you confirmed."
+                         ? ClassFormat.weightedNote(source: data.setupSource)
                          : "Based on total points, not weights.")
                         .font(.footnote)
-                        .foregroundStyle(TodayView.secondary)
+                        .foregroundStyle(Theme.secondary)
                 case .insufficientData:
                     headline("No grade yet", detail: ClassFormat.noGradeDetail)
                 case .unsupported(let reason):
@@ -93,47 +94,49 @@ struct ClassDetailView: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
         }
-        .listRowBackground(TodayView.surface)
+        .listRowBackground(Theme.surface)
     }
 
     @ViewBuilder
     private func headline(_ text: String, detail: String) -> some View {
         Text(text)
             .font(.title2.weight(.bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.foreground)
         Text(detail)
             .font(.footnote)
-            .foregroundStyle(TodayView.secondary)
+            .foregroundStyle(Theme.secondary)
     }
 
     @ViewBuilder
     private func breakdown(_ data: ClassGradeResponse) -> some View {
-        Section("By category") {
+        Section {
             if data.breakdown.isEmpty {
                 Text(emptyBreakdown(data))
                     .font(.subheadline)
-                    .foregroundStyle(TodayView.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             ForEach(Array(data.breakdown.enumerated()), id: \.offset) { _, category in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(category.category)
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.foreground)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text("\(ClassFormat.percent(category.weight)) of grade")
                             .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(TodayView.secondary)
+                            .foregroundStyle(Theme.secondary)
                     }
                     Text(ClassFormat.categoryLine(category))
                         .font(.subheadline)
-                        .foregroundStyle(TodayView.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
                 .padding(.vertical, 2)
                 .accessibilityElement(children: .combine)
             }
+        } header: {
+            Text("By category").foregroundStyle(Theme.secondary)
         }
-        .listRowBackground(TodayView.surface)
+        .listRowBackground(Theme.surface)
     }
 
     private func emptyBreakdown(_ data: ClassGradeResponse) -> String {

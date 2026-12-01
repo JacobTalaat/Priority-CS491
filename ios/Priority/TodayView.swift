@@ -2,18 +2,13 @@ import SwiftUI
 
 // The signed-in home screen: the ranked Today list. Swipe a row left to mark
 // it done, pull down to sync with Canvas, tap a row to open it in Canvas.
-// Colors match the website's theme tokens in src/app/globals.css.
+// Colors come from Theme, matching the website's theme tokens in
+// src/app/globals.css.
 struct TodayView: View {
     @ObservedObject var auth: AuthModel
     @ObservedObject var router: AppRouter
     @StateObject private var model: TodayModel
     @Environment(\.openURL) private var openURL
-
-    static let background = Color(red: 8 / 255, green: 9 / 255, blue: 10 / 255)
-    static let secondary = Color(red: 155 / 255, green: 161 / 255, blue: 163 / 255)
-    static let surface = Color(red: 22 / 255, green: 24 / 255, blue: 27 / 255)
-    static let danger = Color(red: 242 / 255, green: 112 / 255, blue: 102 / 255)
-    static let warning = Color(red: 232 / 255, green: 178 / 255, blue: 92 / 255)
 
     init(auth: AuthModel, router: AppRouter, model: TodayModel? = nil) {
         self.auth = auth
@@ -34,7 +29,7 @@ struct TodayView: View {
                             router.tab = .account
                         } label: {
                             Image(systemName: "person.crop.circle")
-                                .foregroundStyle(Self.secondary)
+                                .foregroundStyle(Theme.secondary)
                         }
                         .accessibilityLabel("Account")
                     }
@@ -65,7 +60,7 @@ struct TodayView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Self.background)
+        .background(Theme.background)
         // SwiftUI can cancel the refresh task when the list redraws; the
         // unstructured task keeps the sync going.
         .refreshable { await Task { await model.refresh() }.value }
@@ -77,7 +72,7 @@ struct TodayView: View {
         switch model.phase {
         case .loading:
             ProgressView("Loading your list…")
-                .foregroundStyle(Self.secondary)
+                .foregroundStyle(Theme.secondary)
         case .problem(let problem):
             ContentUnavailableView {
                 Label(problem.title, systemImage: problem == .offline ? "wifi.slash" : "exclamationmark.triangle")
@@ -101,7 +96,7 @@ struct TodayView: View {
     private func noticeRow(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(Self.warning)
+                .foregroundStyle(Theme.warning)
             Text(text)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,13 +105,13 @@ struct TodayView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Self.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
         }
         .padding(12)
-        .background(Self.surface, in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
     }
@@ -130,8 +125,8 @@ struct TodayView: View {
         }
         // Not disabled without a link: that would also turn off the swipe.
         .buttonStyle(.plain)
-        .listRowBackground(Self.background)
-        .listRowSeparatorTint(Self.surface)
+        .listRowBackground(Theme.background)
+        .listRowSeparatorTint(Theme.separator)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button {
                 withAnimation { model.markDone(item) }
@@ -157,7 +152,7 @@ struct TodayView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Self.surface, in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -177,7 +172,7 @@ struct BrandToolbarItem: ToolbarContent {
                 Text("PRIORITY")
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(2)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.foreground)
             }
             .fixedSize()
             .accessibilityElement(children: .combine)
@@ -198,18 +193,18 @@ struct TodayRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(rank)")
                 .font(.subheadline.monospacedDigit().weight(.semibold))
-                .foregroundStyle(TodayView.secondary)
+                .foregroundStyle(Theme.secondary)
                 .frame(minWidth: 20, alignment: .trailing)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.foreground)
                 meta
                 Text(item.reason)
                     .font(.footnote)
-                    .foregroundStyle(TodayView.secondary)
+                    .foregroundStyle(Theme.secondary)
                     .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -218,10 +213,10 @@ struct TodayRow: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(share)
                         .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.foreground)
                     Text("of grade")
                         .font(.caption2)
-                        .foregroundStyle(TodayView.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
             }
         }
@@ -235,12 +230,12 @@ struct TodayRow: View {
         let due = TodayFormat.dueLabel(item.dueAt, overdue: item.overdue, now: now)
         let tag = TodayFormat.boundaryTag(item.boundary)
         return (
-            Text(item.courseName).foregroundColor(TodayView.secondary)
-            + Text("  ·  ").foregroundColor(TodayView.secondary)
-            + Text(due).foregroundColor(item.overdue ? TodayView.danger : TodayView.secondary)
+            Text(item.courseName).foregroundColor(Theme.secondary)
+            + Text("  ·  ").foregroundColor(Theme.secondary)
+            + Text(due).foregroundColor(item.overdue ? Theme.danger : Theme.secondary)
             + (tag.map {
-                Text("  ·  ").foregroundColor(TodayView.secondary)
-                + Text($0).foregroundColor(item.boundary?.direction == "at-risk" ? TodayView.danger : Color.accentColor)
+                Text("  ·  ").foregroundColor(Theme.secondary)
+                + Text($0).foregroundColor(item.boundary?.direction == "at-risk" ? Theme.danger : Color.accentColor)
             } ?? Text(""))
         )
         .font(.subheadline)

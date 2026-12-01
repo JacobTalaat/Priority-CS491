@@ -10,6 +10,7 @@ const {
   mockSendToUser,
   mockCourseFindMany,
   mockItemStateFindMany,
+  mockSavedPlansFindMany,
 } = vi.hoisted(() => ({
   mockUserFindMany: vi.fn(),
   mockDeliveryCreate: vi.fn(),
@@ -20,6 +21,7 @@ const {
   mockSendToUser: vi.fn(),
   mockCourseFindMany: vi.fn(),
   mockItemStateFindMany: vi.fn(),
+  mockSavedPlansFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -33,6 +35,7 @@ vi.mock("@/lib/prisma", () => ({
     },
     course: { findMany: mockCourseFindMany },
     itemState: { findMany: mockItemStateFindMany },
+    assignmentPlan: { findMany: mockSavedPlansFindMany },
   },
 }));
 
@@ -703,6 +706,8 @@ describe("runNightlyTick against the real loadOpenWork", () => {
     );
     mockDeliveryUpdate.mockReset().mockResolvedValue({});
     mockSendToUser.mockReset().mockResolvedValue({ sent: 1, failed: 0, removed: 0 });
+    // The real loadOpenWork also reads saved plan hours; no test here makes one.
+    mockSavedPlansFindMany.mockReset().mockResolvedValue([]);
     vi.spyOn(console, "error").mockImplementation(() => {});
     // Same no-op shuffle value as the other suite, for the same reason.
     vi.spyOn(Math, "random").mockReturnValue(0.999999);

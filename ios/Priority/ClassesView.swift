@@ -29,21 +29,21 @@ struct ClassesView: View {
         List {
             if let notice = model.notice {
                 NoticeText(text: notice)
-                    .listRowBackground(TodayView.surface)
+                    .listRowBackground(Theme.surface)
             }
             if case .ready(let courses) = model.phase {
                 ForEach(courses) { course in
                     NavigationLink(value: ClassLink(courseId: course.id, name: course.name)) {
                         ClassRow(course: course, grade: model.grades[course.id])
                     }
-                    .listRowBackground(TodayView.background)
-                    .listRowSeparatorTint(TodayView.surface)
+                    .listRowBackground(Theme.background)
+                    .listRowSeparatorTint(Theme.separator)
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(TodayView.background)
+        .background(Theme.background)
         // SwiftUI can cancel the refresh task when the list redraws; the
         // unstructured task keeps the request going.
         .refreshable { await Task { await model.load() }.value }
@@ -55,7 +55,7 @@ struct ClassesView: View {
         switch model.phase {
         case .loading:
             ProgressView("Loading your classes…")
-                .foregroundStyle(TodayView.secondary)
+                .foregroundStyle(Theme.secondary)
         case .problem(let problem):
             ProblemView(problem: problem) { await model.load() }
         case .notConnected:
@@ -85,15 +85,15 @@ private struct ClassRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(course.name)
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.foreground)
                 Text(ClassFormat.subtitle(code: course.courseCode, term: course.term))
                     .font(.subheadline)
-                    .foregroundStyle(TodayView.secondary)
+                    .foregroundStyle(Theme.secondary)
                 if case .calculated(_, _, false) = grade {
                     // The number is a points total until weights exist.
                     Text("Points only · weights not set up")
                         .font(.footnote)
-                        .foregroundStyle(TodayView.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -118,7 +118,7 @@ private struct ClassRow: View {
                 }
                 Text(ClassFormat.percent(percentage))
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.foreground)
             }
         case .noGrade:
             muted("No grade yet")
@@ -132,7 +132,7 @@ private struct ClassRow: View {
     private func muted(_ text: String) -> some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(TodayView.secondary)
+            .foregroundStyle(Theme.secondary)
             .multilineTextAlignment(.trailing)
     }
 }

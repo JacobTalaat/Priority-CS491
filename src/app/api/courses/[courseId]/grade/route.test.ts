@@ -33,6 +33,7 @@ const EXPECTED_SELECT = {
       classDetails: true,
       unsupportedRules: true,
       confirmedAt: true,
+      source: true,
     },
   },
   assignments: {
@@ -73,6 +74,7 @@ const setupRow = {
   cutoffs: { A: 90, B: 80 },
   classDetails: { section: "002" },
   confirmedAt: new Date("2026-10-11T18:30:00.000Z"),
+  source: "student",
 };
 
 function courseRow(overrides: { gradeSetup?: unknown; assignments?: unknown } = {}) {
@@ -112,6 +114,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
     expect(body).toEqual({
       course: { id: "course-1", name: "Algorithms", courseCode: "CS-341", term: "Fall 2026" },
       setupConfirmed: true,
+      setupSource: "student",
       engine: "weighted",
       letter: "B",
       grade: { status: "calculated", percentage: 80.4 },
@@ -195,6 +198,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
     expect(body).toEqual({
       course: { id: "course-1", name: "Algorithms", courseCode: "CS-341", term: "Fall 2026" },
       setupConfirmed: false,
+      setupSource: null,
       engine: "points",
       letter: null,
       grade: { status: "calculated", percentage: 75 },
@@ -247,6 +251,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
     expect(body).toEqual({
       course: { id: "course-1", name: "Algorithms", courseCode: "CS-341", term: "Fall 2026" },
       setupConfirmed: true,
+      setupSource: "student",
       engine: "weighted",
       letter: null,
       grade: { status: "insufficient-data" },
@@ -480,6 +485,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
     expect(body).toEqual({
       course: { id: "course-1", name: "Algorithms", courseCode: "CS-341", term: "Fall 2026" },
       setupConfirmed: true,
+      setupSource: "student",
       engine: "points",
       letter: null,
       grade: { status: "calculated", percentage: 75 },

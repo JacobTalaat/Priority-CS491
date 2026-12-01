@@ -1184,6 +1184,8 @@ curl -i http://localhost:3000/api/canvas/sync \
 
 Runs the Canvas import for the student right away. When the Canvas API is available, it imports courses, assignment groups, assignments, and grades. If no token is saved, or Canvas is unreachable or returns a server error, and a calendar feed is saved, it instead imports dated assignment events from that feed for the student's already imported current courses. A token that Canvas rejects is never hidden behind the feed: it returns `400` so the student knows to reconnect. All writes are idempotent upserts. After a complete successful Canvas listing per course, assignments and assignment groups Canvas no longer returns are removed from that course, along with the grades of removed assignments. A failed listing removes nothing, and an empty listing for a course that holds 20 or more is treated as a Canvas glitch and skipped for that sync. The last-synced time is saved only when the selected import completes successfully.
 
+With the Canvas API, the sync also looks for each course's syllabus on Canvas: a file linked from the Syllabus tab, the Syllabus tab's own text, a course file named like a syllabus, a module item named like one, then a page named like one. A syllabus can be a PDF, a Word `.docx`, or a Google Docs or Drive file that a module item, link, or embed points to. Google files are fetched without any Canvas or Google credentials, so only files shared publicly (anyone with the link) can be read; one shared only inside the school is skipped, and the student can still upload it by hand. Courses with a setup the student saved, a setup built from Canvas weights, or a syllabus the student uploaded are skipped. A found syllabus is sent to the AI provider to read its grading rules, at most 2 per sync and only when it changed since the last read; its text is saved as the course syllabus (the PDF itself is not stored). When the syllabus states every category weight, they total 100, no drop rules or other unsupported rules apply, there is no separate final exam weight, and every assignment worth points matches exactly one category by its Canvas group or title, the sync saves that setup confirmed with `source` `"syllabus"`. Otherwise nothing is confirmed and the student sets weights by hand as before. Weights the professor sets in Canvas later replace a syllabus setup. A syllabus that can't be found or read never fails the sync. The daily background sync does not read syllabi.
+
 - **Method**: `POST`
 - **Path**: `/api/canvas/sync`
 
@@ -1542,7 +1544,7 @@ curl -i -X DELETE "http://localhost:3000/api/courses/course-id/grades?assignment
 
 ### `GET /api/courses/grade-setups`
 
-Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, and `"student"` means the student confirmed it by hand on the Weights page.
+Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, `"syllabus"` means the sync confirmed weights it read from the syllabus the professor posted on Canvas, and `"student"` means the student confirmed it by hand on the Weights page.
 
 - **Method**: `GET`
 - **Path**: `/api/courses/grade-setups`
@@ -1601,7 +1603,7 @@ curl -i http://localhost:3000/api/courses/grade-setups \
 
 ### `POST /api/courses/[courseId]/syllabus`
 
-Extracts the text of a syllabus PDF and saves it for one of the student's current courses. The PDF itself is never stored; only the extracted text and metadata are. Repeating the request replaces the saved syllabus with the new upload.
+Extracts the text of a syllabus PDF and saves it for one of the student's current courses. The PDF itself is never stored; only the extracted text and metadata are. Repeating the request replaces the saved syllabus with the new upload. An uploaded syllabus is the student's own: the Canvas sync never replaces it with one it finds on Canvas, and never confirms weights from it.
 
 - **Method**: `POST`
 - **Path**: `/api/courses/[courseId]/syllabus`
@@ -1778,7 +1780,7 @@ curl -i http://localhost:3000/api/courses/course-id \
 
 ### `GET /api/courses/[courseId]/grade`
 
-Returns the overall grade for one of the student's current courses and, when the course is graded by category, the grade inside each category so the student can see what is pulling the grade down. Which engine produced the grade comes back as `engine`: `weighted` when a confirmed setup with usable category weights was used, `points` otherwise (no confirmed setup, or one whose categories carry no usable weight — the weighted math would be impossible). A points grade has an empty `breakdown`; a points course has no categories.
+Returns the overall grade for one of the student's current courses and, when the course is graded by category, the grade inside each category so the student can see what is pulling the grade down. Which engine produced the grade comes back as `engine`: `weighted` when a confirmed setup with usable category weights was used, `points` otherwise (no confirmed setup, or one whose categories carry no usable weight — the weighted math would be impossible). A points grade has an empty `breakdown`; a points course has no categories. `setupSource` says who confirmed the setup: `"student"`, `"canvas"` (the professor's Canvas weights), or `"syllabus"` (weights the sync read from the syllabus on Canvas, which the student should check); it is `null` when no setup is confirmed.
 
 A final exam weight is graded as its own category for the picked final: before the engine runs, the picked assignment (`finalExamAssignmentId` in the saved class details) is moved out of its mapped category, and the final exam weight becomes a `Final exam` category — added to an existing `Final exam` or `Final` category when the setup already has one. This can turn a previously points-graded setup weighted: a setup whose only positive weight was the final exam weight now has a usable category. A setup saved with no picked final has no such weight, so nothing moves.
 
@@ -1825,6 +1827,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "B",
   "grade": { "status": "calculated", "percentage": 80.4 },
@@ -1868,6 +1871,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": false,
+  "setupSource": null,
   "engine": "points",
   "letter": null,
   "grade": { "status": "calculated", "percentage": 75 },
@@ -1891,6 +1895,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": null,
   "grade": { "status": "insufficient-data" },
@@ -1921,6 +1926,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "A",
   "grade": { "status": "calculated", "percentage": 102 },
@@ -1963,6 +1969,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": null,
   "grade": { "status": "unsupported", "reason": "negative-score" },
@@ -1986,6 +1993,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     "term": "Fall 2026"
   },
   "setupConfirmed": true,
+  "setupSource": "student",
   "engine": "weighted",
   "letter": "B",
   "grade": { "status": "calculated", "percentage": 80 },
@@ -2043,7 +2051,11 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
 
 ### `POST /api/assignments/[assignmentId]/plan`
 
-Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. Nothing about the plan is saved; ask again any time. The due date in the prompt is rendered in `America/New_York` campus time.
+Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. The due date in the prompt is rendered in `America/New_York` campus time.
+
+One AI call per assignment content: the plan is saved in full per student per assignment, together with a hash of a cache version plus the exact inputs it was made from (title, description, due date, and points). `hoursAvailable` is never part of the hash: the AI always plans the whole assignment without the tonight cap, and the response is then sliced for tonight locally. A request whose hash matches the saved plan is answered from the cache with `cached: true` and never reaches the AI — including requests that only change tonight's hours. A request whose hash does not match makes a new AI call whose plan replaces the saved one and answers `cached: false`. A failed AI call never touches the saved plan, and a saved plan that costs nothing to write back is returned even if saving it fails. Two requests that arrive at the same moment in the same server process for the same inputs share one AI call; a duplicate across server instances is rare and accepted — each student still gets a valid plan.
+
+For tonight, the steps are taken in order while the running total fits `hoursAvailable` (at most 12 hours, at least half an hour); the first step is always kept so tonight has somewhere to start even when it alone overruns. The whole plan stays in `planTotalMinutes` and what is left for later nights in `remainingSteps`. The saved plan's `totalMinutes` is the `hours` the `GET /api/today` ranking divides each item's grade share by, while the saved plan's hash still matches the assignment.
 
 - **Method**: `POST`
 - **Path**: `/api/assignments/[assignmentId]/plan`
@@ -2052,7 +2064,7 @@ Asks the AI to break one of the student's current-course assignments into 3 to 7
 
 JSON body with:
 
-- `hoursAvailable` (number, optional, between 0.5 and 12) — the hours the student has tonight. When given, the plan's steps must total no more than that time; when omitted, only the per-step bounds apply. The body itself is optional.
+- `hoursAvailable` (number, optional, between 0.5 and 12) — the hours the student has tonight. It caps nothing on the AI side; it only picks tonight's slice of the saved plan. The body itself is optional.
 
 ```bash
 curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
@@ -2063,7 +2075,7 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 
 **Response**
 
-`200` — the plan, with `totalMinutes` equal to the sum of the step minutes:
+`200` — the plan for tonight, with `totalMinutes` equal to the sum of the returned step minutes, `planTotalMinutes` the whole saved plan, `remainingSteps` how many steps are left for later nights, and `cached` telling whether the plan came from the saved plan or a fresh AI call. Without `hoursAvailable`, tonight's steps are the whole plan:
 
 ```json
 {
@@ -2072,7 +2084,22 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
     { "title": "Draft the two-page outline", "minutes": 45 },
     { "title": "Review the sources and submit", "minutes": 20 }
   ],
-  "totalMinutes": 80
+  "totalMinutes": 80,
+  "planTotalMinutes": 80,
+  "remainingSteps": 0,
+  "cached": false
+}
+```
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief and pick a topic", "minutes": 15 }
+  ],
+  "totalMinutes": 15,
+  "planTotalMinutes": 80,
+  "remainingSteps": 2,
+  "cached": true
 }
 ```
 
@@ -2124,11 +2151,71 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 }
 ```
 
+### `GET /api/assignments/[assignmentId]/plan`
+
+Returns the student's saved full plan for one of their current-course assignments: the plan of the last `POST` that succeeded. This route never calls the AI and never slices by tonight's hours. Ownership rules are identical to the `POST`: the assignment must belong to a current course of this student.
+
+- **Method**: `GET`
+- **Path**: `/api/assignments/[assignmentId]/plan`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i http://localhost:3000/api/assignments/assignment-id/plan \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the saved full plan, always `cached: true`:
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief and pick a topic", "minutes": 15 },
+    { "title": "Draft the two-page outline", "minutes": 45 },
+    { "title": "Review the sources and submit", "minutes": 20 }
+  ],
+  "totalMinutes": 80,
+  "cached": true
+}
+```
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`404` — the assignment does not belong to a current course of this student:
+
+```json
+{
+  "error": "Assignment not found."
+}
+```
+
+`404` — the assignment is theirs, but no `POST` has ever succeeded for it:
+
+```json
+{
+  "error": "No plan yet."
+}
+```
+
 ### `GET /api/jobs/daily-sync`
 
 Runs one tick of the daily Canvas sync job. Every call counts: the job is a resumable tick rather than one long run, so a scheduler should call this every 15 minutes until the response reports `finished: true`. The tick syncs connected users (a stored Canvas token or a saved calendar feed) who have not been attempted yet in the current America/New_York calendar day, one at a time, and stops starting new users once 40 seconds of the tick are spent; every user it did start is awaited to completion. The per-day `SyncRun` is created by the first tick and later ticks add to its counters; the tick that finds nobody left sets `finishedAt`.
 
 Before each user is synced, the tick tries to take that account's sync lock. A student mid "Sync now" is recorded as `skipped-locked` for the day and never retried today, without counting as a failure. An attempt that stayed unfinished for more than 5 minutes (its process was killed) is reaped by the next tick as a timeout failure. Failures are recorded in `SyncFailure` with a fixed message per kind (`unauthorized`, `network`, `http`, `timeout`, `other`) that never contains raw error text, and each failed user also logs one fixed console line. After a successful sync, a "Grade posted" push goes out for each grade detected in the last 12 hours (at most 3 per sync, once per grade) as described under `POST /api/canvas/sync`, delivered on one channel per student; turning `notifyGradePosted` off discards the pending grades.
+
+**Sync failure alerts.** The tick that finishes a day's run (sets `finishedAt`) fires one alert if that run has `usersFailed` above 0: a single short summary line with counts only — day, how many of how many students failed, and the failure kinds with counts (sorted by count, then name), for example `Priority daily sync 2026-11-05: 3 of 41 students failed (unauthorized 2, network 1). Details: GET /api/jobs/daily-sync/runs`. It never carries user ids, emails, names, URLs, or raw error text. The line is always written to the console (prefixed `daily-sync alert:`), so failures are readable in one place without any configuration; full per-run detail is in `SyncFailure` and exposed by `GET /api/jobs/daily-sync/runs`. When `SYNC_ALERT_WEBHOOK_URL` is set (an `https` Discord webhook URL, host `discord.com` or `discordapp.com`, path starting `/api/webhooks/`), the same line is also posted to that channel as JSON with no mentions. The webhook is posted once per run, with a 5-second timeout and `redirect: error`; a non-2xx answer, a timeout, or a network error is logged as one fixed line (`daily-sync alert: webhook post failed`) and never retried and never names the URL, which embeds a secret. The alert can never fail the tick, and a zero-failure day sends nothing. A run only counts as finished once every `SyncAttempt` for it is done, so the counts the alert carries are final. `alertedAt` on the run records that the alert was claimed — one attempt won it — not that Discord received the post; overlapping ticks cannot post twice.
+
+**Crash alerts.** If a tick throws (for example the database was unreachable) and the route answers `500`, it first logs one fixed line without any error text (`daily-sync alert: tick crashed`) — the failure detail stays in the server logs — and then alerts the crash the same way: at most one post per America/New_York day to `SYNC_ALERT_WEBHOOK_URL`, the fixed message `Priority daily sync <day>: the sync job crashed. Check the server logs.`. The alerting is best effort and can never change the `500` response; if the alert's database claim itself fails, only the console line remains. Each crash alert is claimed with `crashAlertedAt`, so overlapping crashing ticks post once per day.
 
 This route is protected by a shared secret rather than an app session so any scheduler can call it. Send `Authorization: Bearer <CRON_SECRET>`. See `.env.example` for three ways to schedule the call (Vercel Cron, a crontab line with curl, or a GitHub Actions schedule).
 
@@ -2244,7 +2331,7 @@ curl -i -X POST http://localhost:3000/api/jobs/daily-sync \
 
 ### `GET /api/jobs/daily-sync/runs`
 
-Returns the last 7 daily-sync runs (one per America/New_York day) with their day totals, so anyone can check that the job ran — for example on two consecutive days — without database access. Same shared secret as the tick routes.
+Returns the last 7 daily-sync runs (one per America/New_York day) with their day totals, the failure kinds with counts, and the alert claim times, so anyone can check that the job ran — for example on two consecutive days — without database access. Same shared secret as the tick routes.
 
 - **Method**: `GET`
 - **Path**: `/api/jobs/daily-sync/runs`
@@ -2260,7 +2347,7 @@ curl -i http://localhost:3000/api/jobs/daily-sync/runs \
 
 **Response**
 
-`200` — the most recent runs, newest first (up to 7):
+`200` — the most recent runs, newest first (up to 7). `failuresByKind` maps a failure kind to how many `SyncFailure` rows the run has (omitted kinds have none). `alertedAt` is when the run's failure alert was claimed (see the daily-sync section above) — the post itself may or may not have reached Discord — and is `null` for an unfinished or zero-failure run; `crashAlertedAt` is when a crash alert for that day was claimed, `null` when no crash was alerted that day:
 
 ```json
 {
@@ -2273,7 +2360,10 @@ curl -i http://localhost:3000/api/jobs/daily-sync/runs \
       "usersTotal": 3,
       "usersSucceeded": 3,
       "usersFailed": 0,
-      "gradesPosted": 4
+      "gradesPosted": 4,
+      "failuresByKind": {},
+      "alertedAt": null,
+      "crashAlertedAt": null
     }
   ]
 }
@@ -2542,7 +2632,7 @@ Field meanings:
 - `dueDay` — the item's due calendar day, `YYYY-MM-DD` in America/New_York, `null` for undated work. Overdue work keeps its real day here even though it ranks within today.
 - `overdue` — true when the due time has passed.
 - `share` — the item's share of the final grade in percent, `null` when the course's grading setup does not put it in the math yet.
-- `hours` — the stored work estimate, `null` when nothing has stored one.
+- `hours` — the work estimate from the student's saved plan's total (see `POST /api/assignments/[assignmentId]/plan`) while that plan's hash still matches the assignment, `null` when no plan exists or the saved plan no longer matches the assignment's current inputs (a Canvas edit the plan has not caught up with yet).
 - `estimated` — `false` when `hours` is `null`; the plan fills such an item in as 1 hour, the same default the ranking's score divides by.
 - `score` — `share` divided by the hours used (`null` hours count as 1), or `null` when `share` is unknown.
 - `reason` — one one-line summary of why the item ranks where it does: when it is due, how much of the grade it carries, how long it takes, and any letter-cutoff risk.
@@ -2563,7 +2653,7 @@ Field meanings:
 
 Without `?hours`, every item is returned and `hoursFilter` is `null`.
 
-Until work estimates are stored (a later plan ticket), every item is unestimated, so each one counts as 1 hour and `?hours=N` returns the first `N` ranked items unchanged.
+The `hours` each item carries come from its saved plan's `totalMinutes` (see `POST /api/assignments/[assignmentId]/plan`) while the plan still matches the assignment, so planned items are billed their real estimate both here and in the ranking; items without a matching plan count as 1 hour and `?hours=N` returns the first `N` ranked items unchanged. A plan query that fails never takes Today down: the list ranks on its other signals.
 
 `400` — the `hours` query is not a number between 0.5 and 12, or given more than once:
 

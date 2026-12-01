@@ -62,7 +62,7 @@ struct NoticeText: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(TodayView.warning)
+                .foregroundStyle(Theme.warning)
             Text(text)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -23,7 +23,8 @@ export async function POST(request: Request) {
   let syncResult: Awaited<ReturnType<typeof syncUser>> | null = null;
   let syncError: unknown = null;
   try {
-    syncResult = await syncUser(user.id);
+    // The student is waiting, so only a couple of syllabi are read per sync.
+    syncResult = await syncUser(user.id, { syllabusReads: 2 });
   } catch (error) {
     syncError = error;
   } finally {
