@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { buildSyllabusSetup } from "@/lib/syllabus-auto-setup";
 import { readSyllabusSuggestions } from "@/lib/syllabus-reader";
-import { readSyllabusPdf } from "@/lib/syllabus-text";
+import { readSyllabusDocument } from "@/lib/syllabus-document";
 import { findCanvasSyllabus } from "./canvas-syllabus";
 
 // How many syllabi one sync may send to the AI. Each read can take most of a
@@ -61,7 +62,7 @@ export async function applySyllabusSetup(
   if (!found) {
     return "not-found";
   }
-  if (row.syllabus?.fingerprint === found.fingerprint) {
+  if (found.fingerprint !== null && row.syllabus?.fingerprint === found.fingerprint) {
     return "unchanged";
   }
   if (budget.readsLeft <= 0) {
@@ -71,12 +72,19 @@ export async function applySyllabusSetup(
   let text: string;
   let pageCount = 1;
   let sizeBytes: number;
-  if (found.kind === "pdf") {
+  let fingerprint: string;
+  if (found.kind === "file") {
     const bytes = await found.download();
     if (!bytes) {
       return "unreadable";
     }
-    const read = await readSyllabusPdf(bytes);
+    // A file with no version to compare (one on Google Drive) is compared by
+    // its contents, so an unchanged one isn't sent to the AI again.
+    fingerprint = found.fingerprint ?? `content:${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}`;
+    if (row.syllabus?.fingerprint === fingerprint) {
+      return "unchanged";
+    }
+    const read = await readSyllabusDocument(bytes);
     if (!read.ok) {
       return "unreadable";
     }
@@ -86,6 +94,7 @@ export async function applySyllabusSetup(
   } else {
     text = found.text;
     sizeBytes = Buffer.byteLength(text);
+    fingerprint = found.fingerprint;
   }
 
   budget.readsLeft -= 1;
@@ -102,7 +111,7 @@ export async function applySyllabusSetup(
     text,
     extractedAt: new Date(),
     source: "canvas",
-    fingerprint: found.fingerprint,
+    fingerprint,
   };
   if (row.syllabus) {
     await prisma.courseSyllabus.updateMany({ where: { courseId: course.id, source: "canvas" }, data: syllabusData });

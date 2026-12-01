@@ -12,7 +12,7 @@ vi.mock("@/lib/canvas", async (importOriginal) => ({
 vi.mock("@/lib/public-host", () => ({ assertPublicHost: mockAssertPublicHost }));
 
 import { CanvasError } from "@/lib/canvas";
-import { downloadCanvasFile, findCanvasSyllabus, htmlToText, linkedFileIds } from "./canvas-syllabus";
+import { downloadCanvasFile, findCanvasSyllabus, googleFileLinks, htmlToText, linkedFileIds } from "./canvas-syllabus";
 
 const CREDENTIALS = { baseUrl: "https://canvas.example.edu", token: "canvas-token-123" };
 const LONG_TEXT = `Grading: Homework 40%, Exams 60%. ${"Course policies apply. ".repeat(20)}`;
@@ -54,7 +54,7 @@ describe("findCanvasSyllabus", () => {
       "/api/v1/files/9": pdfFile(9, "CS491 Syllabus.pdf"),
     });
     const found = await findCanvasSyllabus(CREDENTIALS, "55");
-    expect(found).toMatchObject({ kind: "pdf", fileName: "CS491 Syllabus.pdf", fingerprint: "file:9:2026-09-01T00:00:00Z" });
+    expect(found).toMatchObject({ kind: "file", fileName: "CS491 Syllabus.pdf", fingerprint: "file:9:2026-09-01T00:00:00Z" });
   });
 
   it("reads the Syllabus tab's own text when it states the grading", async () => {
@@ -86,6 +86,102 @@ describe("findCanvasSyllabus", () => {
     });
     expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "text", fileName: "Course Syllabus" });
     expect(mockCanvasFetch).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), "/api/v1/files/4");
+  });
+
+  it("follows a module page that only links the syllabus PDF", async () => {
+    routes({
+      "/api/v1/courses/55/modules?include[]=items&per_page=50": [
+        { id: 1, items: [{ title: "Syllabus", type: "Page", page_url: "syllabus" }] },
+      ],
+      "/api/v1/courses/55/pages/syllabus": { body: '<p>The syllabus is <a href="/courses/55/files/12">here</a>.</p>' },
+      "/api/v1/files/12": pdfFile(12, "CS491-F26.pdf"),
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "CS491-F26.pdf" });
+  });
+
+  it("lists a module's items itself when Canvas leaves them out", async () => {
+    routes({
+      "/api/v1/courses/55/modules?include[]=items&per_page=50": [{ id: 3, items_url: "x" }],
+      "/api/v1/courses/55/modules/3/items?per_page=100": [{ title: "Course syllabus.pdf", type: "File", content_id: 21 }],
+      "/api/v1/files/21": pdfFile(21, "Course syllabus.pdf"),
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "Course syllabus.pdf" });
+  });
+
+  it("reads a Syllabus tab that links one PDF under another name", async () => {
+    routes({
+      "/api/v1/courses/55?include[]=syllabus_body": { syllabus_body: '<p>See <a href="/courses/55/files/4">course info</a></p>' },
+      "/api/v1/files/4": pdfFile(4, "CS491 info.pdf"),
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "CS491 info.pdf" });
+  });
+
+  it("finds a syllabus kept in Google Drive behind a module's external tool", async () => {
+    const launch =
+      "https://canvas.example.edu/courses/55/external_tools/retrieve?url=" +
+      encodeURIComponent("https://lti.example.com/launch?file=https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit?rtpof=true");
+    routes({
+      "/api/v1/courses/55/modules?include[]=items&per_page=50": [
+        { id: 1, items: [{ title: "Syllabus", type: "ExternalTool", external_url: launch }] },
+      ],
+    });
+    const found = await findCanvasSyllabus(CREDENTIALS, "55");
+    expect(found).toMatchObject({ kind: "file", fileName: "Syllabus", fingerprint: null });
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("Course Syllabus text"));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const bytes = found?.kind === "file" ? await found.download() : null;
+      expect(new TextDecoder().decode(bytes ?? new Uint8Array())).toBe("Course Syllabus text");
+      const first = fetchMock.mock.calls[0][0] as URL;
+      expect(first.toString()).toBe("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/export?format=txt");
+      // Google never gets the Canvas token.
+      expect(fetchMock.mock.calls[0][1].headers).toEqual({});
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("falls back to the Drive download when a Google Doc won't export", async () => {
+    routes({
+      "/api/v1/courses/55/modules?include[]=items&per_page=50": [
+        { id: 1, items: [{ title: "Syllabus", type: "ExternalUrl", external_url: "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit" }] },
+      ],
+    });
+    const found = await findCanvasSyllabus(CREDENTIALS, "55");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("nope", { status: 404 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([80, 75, 3, 4])));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const bytes = found?.kind === "file" ? await found.download() : null;
+      expect(Array.from(bytes ?? [])).toEqual([80, 75, 3, 4]);
+      expect((fetchMock.mock.calls[1][0] as URL).toString()).toBe(
+        "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("follows a Google Drive file embedded in a syllabus page", async () => {
+    routes({
+      "/api/v1/courses/55/pages?search_term=syllabus&per_page=10": [{ url: "syllabus", title: "Syllabus" }],
+      "/api/v1/courses/55/pages/syllabus": {
+        body: '<iframe src="https://drive.google.com/file/d/1ZyXwVuTsRqPoNmLkJiHgFeDcBa98765/preview"></iframe>',
+      },
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "Syllabus", fingerprint: null });
+  });
+
+  it("takes a Word syllabus from Files too", async () => {
+    routes({
+      "/api/v1/courses/55/files?search_term=syllabus&per_page=20": [
+        { ...pdfFile(5, "Syllabus.docx"), "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+      ],
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "Syllabus.docx" });
   });
 
   it("searches pages last", async () => {
@@ -162,5 +258,19 @@ describe("helpers", () => {
 
   it("lists linked Canvas file ids once each", () => {
     expect(linkedFileIds('<a href="/courses/1/files/5">a</a><a href="https://c.edu/files/5/download">b</a><a href="/files/8">c</a>')).toEqual(["5", "8"]);
+  });
+
+  it("finds Google file ids however they are linked", () => {
+    expect(
+      googleFileLinks(
+        '<a href="https://docs.google.com/document/u/0/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit">a</a>' +
+          '<a href="https://drive.google.com/open?usp=x&amp;id=1ZyXwVuTsRqPoNmLkJiHgFeDcBa98765">b</a>' +
+          '<a href="https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view">again</a>',
+      ),
+    ).toEqual([
+      { id: "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", isDoc: true },
+      { id: "1ZyXwVuTsRqPoNmLkJiHgFeDcBa98765", isDoc: false },
+    ]);
+    expect(googleFileLinks("https://example.com/document/d/short")).toEqual([]);
   });
 });

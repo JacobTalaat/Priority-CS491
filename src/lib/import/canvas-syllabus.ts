@@ -5,9 +5,11 @@ import { SYLLABUS_MAX_BYTES } from "@/lib/syllabus-text";
 import { readBodyWithLimit } from "@/lib/read-limited-body";
 
 // Where a course's syllabus was found on Canvas. The fingerprint changes when
-// the professor replaces it, which is what tells sync to read it again.
+// the professor replaces it, which is what tells sync to read it again. A file
+// whose version can't be known before downloading (one on Google Drive) has
+// no fingerprint; sync fingerprints its bytes instead.
 export type FoundSyllabus =
-  | { kind: "pdf"; fileName: string; fingerprint: string; download: () => Promise<Uint8Array | null> }
+  | { kind: "file"; fileName: string; fingerprint: string | null; download: () => Promise<Uint8Array | null> }
   | { kind: "text"; fileName: string; fingerprint: string; text: string };
 
 type Credentials = { baseUrl: string; token: string };
@@ -27,6 +29,7 @@ type CanvasFile = {
 const MIN_PAGE_TEXT_CHARS = 300;
 const MAX_REDIRECTS = 5;
 const SYLLABUS_NAME = /syllab/i;
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 // Hidden tabs and missing pages answer 401/403/404; none of that is a reason
 // to fail a sync, only a sign the syllabus isn't there.
@@ -86,14 +89,18 @@ function fileName(file: CanvasFile): string {
   return typeof name === "string" && name.trim() ? name.trim().slice(0, 255) : "syllabus.pdf";
 }
 
-function isUsablePdf(file: CanvasFile | null): file is CanvasFile {
+function isUsableDocument(file: CanvasFile | null): file is CanvasFile {
   if (!file || file.locked_for_user === true || typeof file.url !== "string" || file.url === "") {
     return false;
   }
   if (typeof file.size === "number" && file.size > SYLLABUS_MAX_BYTES) {
     return false;
   }
-  return file["content-type"] === "application/pdf" || /\.pdf$/i.test(fileName(file));
+  return (
+    file["content-type"] === "application/pdf" ||
+    file["content-type"] === DOCX_TYPE ||
+    /\.(pdf|docx)$/i.test(fileName(file))
+  );
 }
 
 // Fetches a Canvas file's bytes. The token only goes to the Canvas address;
@@ -145,10 +152,64 @@ export async function downloadCanvasFile(credentials: Credentials, url: string):
 function pdfResult(credentials: Credentials, file: CanvasFile): FoundSyllabus {
   const url = file.url as string;
   return {
-    kind: "pdf",
+    kind: "file",
     fileName: fileName(file),
     fingerprint: `file:${String(file.id)}:${typeof file.updated_at === "string" ? file.updated_at : String(file.size)}`,
     download: () => downloadCanvasFile(credentials, url),
+  };
+}
+
+export type GoogleFileLink = { id: string; isDoc: boolean };
+
+// Google Drive and Docs files a page links or embeds, including ones wrapped
+// in a Canvas external tool launch (whose url= is percent-encoded, sometimes
+// twice). Only the file id is kept; the address the page gave is never fetched.
+export function googleFileLinks(html: string): GoogleFileLink[] {
+  let text = html.replace(/&amp;/g, "&");
+  for (let round = 0; round < 3; round += 1) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) {
+        break;
+      }
+      text = decoded;
+    } catch {
+      break;
+    }
+  }
+  const links: GoogleFileLink[] = [];
+  const add = (id: string, isDoc: boolean) => {
+    if (!links.some((link) => link.id === id)) {
+      links.push({ id, isDoc });
+    }
+  };
+  for (const match of text.matchAll(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})/g)) {
+    add(match[1], true);
+  }
+  for (const match of text.matchAll(/drive\.google\.com\/(?:file\/(?:u\/\d+\/)?d\/|open\?(?:[^"'\s]*&)?id=|uc\?(?:[^"'\s]*&)?id=)([\w-]{20,})/g)) {
+    add(match[1], false);
+  }
+  return links;
+}
+
+// A public Google file, fetched without any token: a Google Doc as plain text,
+// anything else (an uploaded .docx or PDF) as its own bytes. A file shared
+// only inside the school answers with a sign-in page, which the reader rejects.
+function googleResult(credentials: Credentials, link: GoogleFileLink, name: string): FoundSyllabus {
+  const id = encodeURIComponent(link.id);
+  return {
+    kind: "file",
+    fileName: name.slice(0, 255),
+    fingerprint: null,
+    download: async () => {
+      if (link.isDoc) {
+        const text = await downloadCanvasFile(credentials, `https://docs.google.com/document/d/${id}/export?format=txt`);
+        if (text) {
+          return text;
+        }
+      }
+      return downloadCanvasFile(credentials, `https://drive.google.com/uc?export=download&id=${id}`);
+    },
   };
 }
 
@@ -170,9 +231,63 @@ async function pageText(credentials: Credentials, canvasCourseId: string, pageUr
   return typeof body === "string" ? body : null;
 }
 
-// Looks where professors put syllabi, in order: a PDF linked from the
-// Syllabus tab, the Syllabus tab's own text, a file named like a syllabus, a
-// module item named like one, then a page named like one.
+// A syllabus in a page body: a linked PDF named like a syllabus, else the
+// page's own text when it reads like one, else its only linked PDF. Pages
+// that just say "the syllabus is attached" are found through their link.
+async function fromHtml(
+  credentials: Credentials,
+  html: string,
+  name: string,
+  requireWeights: boolean,
+): Promise<FoundSyllabus | null> {
+  const linked: CanvasFile[] = [];
+  for (const id of linkedFileIds(html).slice(0, 10)) {
+    const file = await fileById(credentials, id);
+    if (isUsableDocument(file)) {
+      linked.push(file);
+    }
+  }
+  const named = linked.find((file) => SYLLABUS_NAME.test(fileName(file)));
+  if (named) {
+    return pdfResult(credentials, named);
+  }
+  const text = htmlToText(html);
+  if (text.length >= MIN_PAGE_TEXT_CHARS && (!requireWeights || text.includes("%"))) {
+    return textResult(name.slice(0, 255), text);
+  }
+  if (linked.length === 1) {
+    return pdfResult(credentials, linked[0]);
+  }
+  const google = googleFileLinks(html);
+  if (google.length > 0) {
+    return googleResult(credentials, google[0], name);
+  }
+  return null;
+}
+
+type ModuleItem = Record<string, unknown>;
+
+// Canvas leaves a module's items out of the listing when it holds many, and
+// points at its own items list instead.
+async function moduleItems(credentials: Credentials, course: string, canvasModule: unknown): Promise<ModuleItem[]> {
+  const entry = canvasModule as { id?: unknown; items?: unknown } | null;
+  if (Array.isArray(entry?.items)) {
+    return entry.items as ModuleItem[];
+  }
+  if (entry?.id === undefined || entry?.id === null) {
+    return [];
+  }
+  const items = await tryCanvas(
+    credentials,
+    `/api/v1/courses/${course}/modules/${encodeURIComponent(String(entry.id))}/items?per_page=100`,
+  );
+  return Array.isArray(items) ? (items as ModuleItem[]) : [];
+}
+
+// Looks where professors put syllabi, in order: the Syllabus tab (a linked
+// PDF or its own text), Files (a PDF named like a syllabus), Modules (a file
+// or page named like one), then Pages named like one. Each spot that is
+// hidden from students is skipped, not an error.
 export async function findCanvasSyllabus(
   credentials: Credentials,
   canvasCourseId: string,
@@ -182,29 +297,17 @@ export async function findCanvasSyllabus(
   const courseData = await tryCanvas(credentials, `/api/v1/courses/${course}?include[]=syllabus_body`);
   const syllabusBody = (courseData as { syllabus_body?: unknown } | null)?.syllabus_body;
   if (typeof syllabusBody === "string" && syllabusBody.trim() !== "") {
-    const linked: CanvasFile[] = [];
-    for (const id of linkedFileIds(syllabusBody).slice(0, 10)) {
-      const file = await fileById(credentials, id);
-      if (isUsablePdf(file)) {
-        linked.push(file);
-      }
-    }
-    const named = linked.find((file) => SYLLABUS_NAME.test(fileName(file)));
-    if (named) {
-      return pdfResult(credentials, named);
-    }
-    const text = htmlToText(syllabusBody);
-    if (text.length >= MIN_PAGE_TEXT_CHARS && text.includes("%")) {
-      return textResult("Canvas syllabus page", text);
-    }
-    if (linked.length === 1) {
-      return pdfResult(credentials, linked[0]);
+    // The tab often holds only a course description, so its text counts only
+    // when it states percentages.
+    const found = await fromHtml(credentials, syllabusBody, "Canvas syllabus page", true);
+    if (found) {
+      return found;
     }
   }
 
   const files = await tryCanvas(credentials, `/api/v1/courses/${course}/files?search_term=syllabus&per_page=20`);
   if (Array.isArray(files)) {
-    const pdfs = (files as CanvasFile[]).filter(isUsablePdf);
+    const pdfs = (files as CanvasFile[]).filter(isUsableDocument);
     pdfs.sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
     if (pdfs.length > 0) {
       return pdfResult(credentials, pdfs[0]);
@@ -213,23 +316,30 @@ export async function findCanvasSyllabus(
 
   const modules = await tryCanvas(credentials, `/api/v1/courses/${course}/modules?include[]=items&per_page=50`);
   if (Array.isArray(modules)) {
-    for (const canvasModule of modules as { items?: unknown }[]) {
-      const items = Array.isArray(canvasModule?.items) ? (canvasModule.items as Record<string, unknown>[]) : [];
-      for (const item of items) {
+    for (const canvasModule of modules) {
+      for (const item of await moduleItems(credentials, course, canvasModule)) {
         if (typeof item.title !== "string" || !SYLLABUS_NAME.test(item.title)) {
           continue;
         }
         if (item.type === "File" && item.content_id !== undefined && item.content_id !== null) {
           const file = await fileById(credentials, String(item.content_id));
-          if (isUsablePdf(file)) {
+          if (isUsableDocument(file)) {
             return pdfResult(credentials, file);
+          }
+        }
+        // A link or embedded tool, such as a syllabus kept in Google Drive.
+        if (item.type === "ExternalUrl" || item.type === "ExternalTool") {
+          const address = [item.external_url, item.url].filter((value) => typeof value === "string").join(" ");
+          const google = googleFileLinks(address);
+          if (google.length > 0) {
+            return googleResult(credentials, google[0], item.title);
           }
         }
         if (item.type === "Page" && typeof item.page_url === "string") {
           const html = await pageText(credentials, canvasCourseId, item.page_url);
-          const text = html ? htmlToText(html) : "";
-          if (text.length >= MIN_PAGE_TEXT_CHARS) {
-            return textResult(item.title.slice(0, 255), text);
+          const found = html ? await fromHtml(credentials, html, item.title, false) : null;
+          if (found) {
+            return found;
           }
         }
       }
@@ -243,9 +353,10 @@ export async function findCanvasSyllabus(
         continue;
       }
       const html = await pageText(credentials, canvasCourseId, page.url);
-      const text = html ? htmlToText(html) : "";
-      if (text.length >= MIN_PAGE_TEXT_CHARS) {
-        return textResult(typeof page.title === "string" ? page.title.slice(0, 255) : "Syllabus page", text);
+      const title = typeof page.title === "string" ? page.title : "Syllabus page";
+      const found = html ? await fromHtml(credentials, html, title, false) : null;
+      if (found) {
+        return found;
       }
     }
   }

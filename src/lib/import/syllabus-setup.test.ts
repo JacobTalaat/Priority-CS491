@@ -20,7 +20,7 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("./canvas-syllabus", () => ({ findCanvasSyllabus: m.find }));
-vi.mock("@/lib/syllabus-text", () => ({ readSyllabusPdf: m.readPdf }));
+vi.mock("@/lib/syllabus-document", () => ({ readSyllabusDocument: m.readPdf }));
 vi.mock("@/lib/syllabus-reader", () => ({ readSyllabusSuggestions: m.readSuggestions }));
 
 import { applySyllabusSetup } from "./syllabus-setup";
@@ -87,7 +87,7 @@ describe("applySyllabusSetup", () => {
   });
 
   it("reads a PDF through the PDF reader", async () => {
-    m.find.mockResolvedValue({ kind: "pdf", fileName: "syllabus.pdf", fingerprint: "file:9:x", download: async () => new Uint8Array([1, 2, 3]) });
+    m.find.mockResolvedValue({ kind: "file", fileName: "syllabus.pdf", fingerprint: "file:9:x", download: async () => new Uint8Array([1, 2, 3]) });
     m.readPdf.mockResolvedValue({ ok: true, text: "pdf text", pageCount: 4 });
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 1 })).resolves.toBe("applied");
     expect(m.syllabusCreate).toHaveBeenCalledWith({
@@ -157,8 +157,32 @@ describe("applySyllabusSetup", () => {
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 1 })).resolves.toBe("applied");
   });
 
+  it("fingerprints a Google Drive file by its contents", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    m.find.mockResolvedValue({ kind: "file", fileName: "Syllabus", fingerprint: null, download: async () => bytes });
+    m.readPdf.mockResolvedValue({ ok: true, text: "docx text", pageCount: 1 });
+    await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 1 })).resolves.toBe("applied");
+    const saved = m.syllabusCreate.mock.calls[0][0].data.fingerprint as string;
+    expect(saved).toMatch(/^content:[0-9a-f]{32}$/);
+
+    // The same bytes on the next sync aren't read again.
+    m.courseFindUnique.mockResolvedValue(courseRow({ syllabus: { source: "canvas", fingerprint: saved }, gradeSetup: { source: "syllabus" } }));
+    m.readSuggestions.mockClear();
+    await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 1 })).resolves.toBe("unchanged");
+    expect(m.readSuggestions).not.toHaveBeenCalled();
+  });
+
+  it("treats a Google file it can't open (shared only inside the school) as unreadable", async () => {
+    m.find.mockResolvedValue({ kind: "file", fileName: "Syllabus", fingerprint: null, download: async () => new TextEncoder().encode("<!doctype html>sign in") });
+    m.readPdf.mockResolvedValue({ ok: false, reason: "unreadable" });
+    const budget = { readsLeft: 1 };
+    await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", budget)).resolves.toBe("unreadable");
+    expect(budget.readsLeft).toBe(1);
+    expect(m.syllabusCreate).not.toHaveBeenCalled();
+  });
+
   it("reports an unreadable PDF without spending the budget", async () => {
-    m.find.mockResolvedValue({ kind: "pdf", fileName: "s.pdf", fingerprint: "file:1:x", download: async () => null });
+    m.find.mockResolvedValue({ kind: "file", fileName: "s.pdf", fingerprint: "file:1:x", download: async () => null });
     const budget = { readsLeft: 1 };
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", budget)).resolves.toBe("unreadable");
     expect(budget.readsLeft).toBe(1);
