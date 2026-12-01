@@ -117,7 +117,7 @@ function hoursPart(item: RankedItem): string | null {
   return hours === 1 ? "about 1 hour" : `about ${hours} hours`;
 }
 
-function articleFor(letter: string): string {
+export function articleFor(letter: string): string {
   // Grade letters may carry modifiers ("A-", "B+"); only the letter itself
   // decides the sound.
   return AN_LETTERS.has(letter[0].toUpperCase()) ? "an" : "a";
