@@ -1,3 +1,4 @@
+import { articleFor, boundaryPart } from "@/lib/item-reason";
 import type { RankedItem } from "@/lib/ranking";
 
 export type NotificationPreferences = {
@@ -12,6 +13,10 @@ export type GradePostedInput = {
   courseName: string;
   score: number;
   pointsPossible: number | null;
+  // The course letter as this grade leaves it, only when this grade changed it.
+  // The caller computes it with the grade route's own math; absent or null
+  // keeps today's body.
+  letter?: string | null;
 };
 
 export type NotificationMessage = {
@@ -123,7 +128,15 @@ function shareClause(share: number | null): string {
 function tonightBody(item: RankedItem, duePhrase: string): string {
   const suffix = ` (${course(item.courseName)}) — ${duePhrase}${shareClause(item.share)}.`;
   const [title] = fitNames("Start with ", suffix, [item.title]);
-  return bounded(`Start with ${title}${suffix}`);
+  const base = `Start with ${title}${suffix}`;
+  // The boundary rides on the ranked item (ranking-data attaches it after
+  // ranking) and the clause reuses the ranked list's wording; it is only used
+  // when the whole body still fits the push cap, else today's body is kept.
+  if (!item.boundary) {
+    return bounded(base);
+  }
+  const withClause = `Start with ${title} (${course(item.courseName)}) — ${duePhrase}${shareClause(item.share)}, ${boundaryPart(item.boundary)}.`;
+  return Array.from(withClause).length < BODY_LIMIT ? withClause : bounded(base);
 }
 
 // The item Tonight names: the first ranked item that is overdue or due today
@@ -213,10 +226,28 @@ export function gradePostedMessage(input: GradePostedInput): NotificationMessage
     : ".";
   const suffix = ` (${course(input.courseName)})${scoreClause}`;
   const [title] = fitNames("Grade posted: ", suffix, [input.assignmentTitle]);
+  const todayBody = bounded(`Grade posted: ${title}${suffix}`);
+  // The letter rides on the input: grade-posted-notify computes it with the
+  // grade route's own math, comparing the stored grades with those same
+  // grades when this assignment is left ungraded. The clause states only the
+  // letter that stands now — several grades can post in one sync, so the
+  // earlier letter is not known. The same length rule as tonightBody's
+  // clause: the title stays exactly as today's body fits it, and the clause
+  // is dropped before anything else is.
+  const letter = input.letter;
+  if (!letter) {
+    return {
+      kind: "grade-posted",
+      title: "Grade posted",
+      body: todayBody,
+      url: `/classes/${encodeURIComponent(input.courseId)}`,
+    };
+  }
+  const withLetter = `Grade posted: ${title}${suffix} Your letter is now ${articleFor(letter)} ${letter}.`;
   return {
     kind: "grade-posted",
     title: "Grade posted",
-    body: bounded(`Grade posted: ${title}${suffix}`),
+    body: Array.from(withLetter).length < BODY_LIMIT ? withLetter : todayBody,
     url: `/classes/${encodeURIComponent(input.courseId)}`,
   };
 }
