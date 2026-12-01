@@ -67,6 +67,7 @@ Real values live only in `.env` on each laptop and in the server's own environme
 - `CANVAS_BASE_URL` — optional Canvas host, defaults to `https://canvas.instructure.com`.
 - `AI_BASE_URL` — base URL of an OpenAI-compatible chat completions provider, for example `https://openrouter.ai/api/v1`. No query string, fragment, or embedded credentials.
 - `AI_MODEL` — model id sent with every AI request, for example `openai/gpt-4o-mini`.
+- `AI_REASONING` — optional; set to `off` to send `reasoning: { enabled: false }` to OpenRouter so reasoning models do not spend the whole token limit thinking and return no answer. Leave empty for any other provider.
 - `AI_API_KEY` — AI provider key sent as a Bearer token. It is read from the environment only on the server and is never asked for from users or sent to the browser.
 - `AI_INPUT_USD_PER_MILLION_TOKENS` — input price in USD per million tokens, used to cost each request before it runs and to settle actual spend afterwards. `0` is for free models.
 - `AI_OUTPUT_USD_PER_MILLION_TOKENS` — output price in USD per million tokens, same rules as the input price.
@@ -102,6 +103,8 @@ The app is unaffected because it connects as the table owner through Prisma, and
 One account works for both the website and the iPhone app. Accounts are owned by [Supabase Auth](https://supabase.com/docs/guides/auth): sign up, log in, forgot password, and log out go through it in the browser, and it issues the access token both clients send as `Authorization: Bearer <token>`. Routes that need a signed-in student verify that token and return `401` without a valid one.
 
 Forgotten passwords use Supabase's emailed reset link. The link must land back on the app, so `/reset-password` (the app builds it on whatever origin it is served from, for example `https://your-deployment.example` and `http://localhost:3000`) has to be on the **Redirect URLs** allow list in the Supabase dashboard, under Authentication -> URL Configuration. Without it Supabase refuses to send the email.
+
+Confirmation and reset links point at the address the browser is on unless `NEXT_PUBLIC_SITE_URL` is set, in which case they point there. Set it to the deployed site's address so a link opened on a phone works even when someone signed up from a laptop running Priority on `localhost`, which no other device can reach. That address's `/auth/confirm` and `/reset-password` must be on the same **Redirect URLs** list.
 
 No password material is stored by the app itself; the Prisma `User` row is linked to the Supabase Auth account through its `authUserId` column and holds the encrypted Canvas token and calendar feed.
 
