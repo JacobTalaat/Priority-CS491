@@ -90,7 +90,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     grade: assignment.grade,
   }));
 
-  const { choice, grade } = calculateCourseGrade(setup, assignments);
+  // The student sees what they've earned out of the whole course, with work
+  // still to be graded counting as 0 until it is.
+  const { choice, grade } = calculateCourseGrade(setup, assignments, "earned");
   // Only an unsupported grade has nothing to break down: the engine gave up
   // on the course as a whole, so per-category figures would be misleading.
   const breakdown =

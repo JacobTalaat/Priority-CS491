@@ -132,12 +132,13 @@ describe("GET /api/courses/[courseId]/grade", () => {
   });
 
   it("carries the letter the saved cutoffs give the calculated grade, an exact boundary included", async () => {
-    // Homework: 90%, Exams: 60% of weight with nothing graded, overall 90 — exactly the A cutoff.
+    // Homework: 90%, Exams: 90%, overall 90 — exactly the A cutoff.
     mockCourseFindFirst.mockResolvedValue(
       courseRow({
         assignments: [
           { id: "hw-1", pointsPossible: 50, grade: { score: 45 } },
           { id: "hw-2", pointsPossible: 50, grade: { score: 45 } },
+          { id: "exam-1", pointsPossible: 150, grade: { score: 135 } },
         ],
       }),
     );
@@ -424,9 +425,9 @@ describe("GET /api/courses/[courseId]/grade", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    // Only homework is graded, so its 70% fills the whole grade: the ungraded final never
-    // acts like a zero.
-    expect(body.grade).toEqual({ status: "calculated", percentage: 70 });
+    // Only homework is graded: 70% of its 70 weight is 49 points earned so far. The final's
+    // 30 aren't earned yet, so they count as 0 until it is graded.
+    expect(body.grade).toEqual({ status: "calculated", percentage: 49 });
     expect(body.breakdown).toEqual([
       { category: "Homework", weight: 70, percentage: 70, pointsEarned: 70, pointsPossible: 100, gradedCount: 1, ungradedCount: 0 },
       { category: "Final exam", weight: 30, percentage: null, pointsEarned: 0, pointsPossible: 0, gradedCount: 0, ungradedCount: 1 },

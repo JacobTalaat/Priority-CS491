@@ -2,6 +2,7 @@ import { isExtraCredit, type GradeSetupPayload } from "@/lib/grade-setup";
 import { calculatePointsGrade } from "@/lib/points-grade";
 import {
   calculateWeightedGrade,
+  type GradeBasis,
   roundPercentage,
   type GradeAssignment,
   type WeightedGradeResult,
@@ -48,6 +49,7 @@ export function chooseGradeEngine(setup: GradeSetupPayload | null): GradeEngineC
 export function calculateCourseGrade(
   setup: GradeSetupPayload | null,
   assignments: readonly GradeAssignment[],
+  basis: GradeBasis = "graded",
 ): { choice: GradeEngineChoice; grade: WeightedGradeResult } {
   const choice = chooseGradeEngine(setup);
   if (setup && setup.unsupportedRules.length > 0) {
@@ -55,7 +57,7 @@ export function calculateCourseGrade(
   }
   const grade =
     choice.engine === "weighted"
-      ? calculateWeightedGrade(choice.setup, assignments)
+      ? calculateWeightedGrade(choice.setup, assignments, basis)
       : calculatePointsGrade(assignments);
   return { choice, grade };
 }
