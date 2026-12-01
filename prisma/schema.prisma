@@ -98,6 +98,10 @@ model CourseSyllabus {
   pageCount   Int
   text        String
   extractedAt DateTime @default(now())
+  // "upload" (the student's own PDF) or "canvas" (sync found it on Canvas)
+  source      String   @default("upload")
+  // Which Canvas copy was read, so sync reads it again only when it changes.
+  fingerprint String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -348,6 +352,11 @@ model SyncRun {
   usersSucceeded Int
   usersFailed    Int
   gradesPosted   Int
+  // Set once by the tick that alerts the finished run; doubles as the claim
+  // so overlapping ticks never alert the same run twice.
+  alertedAt      DateTime?
+  // Set once per New York day when a tick crash is alerted.
+  crashAlertedAt DateTime?
 
   failures SyncFailure[]
   attempts SyncAttempt[]

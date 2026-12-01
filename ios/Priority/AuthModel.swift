@@ -49,6 +49,9 @@ final class AuthModel: ObservableObject {
 
     // One in-flight refresh shared by every caller; never two racing writes.
     private var refreshTask: Task<Result<AuthSession, AuthFailure>, Never>?
+    // Called as sign-out starts. Whatever it returns runs after the student is
+    // signed out, with the old session, to forget this device's push token.
+    var signingOutHook: (@MainActor () -> ((AuthSession) async -> Void)?)?
     // A delete that failed during sign-out; retried on the next launch.
     private static let pendingDeleteKey = "priority.pendingSignOutDelete"
     private var pendingDelete: Bool
@@ -169,6 +172,7 @@ final class AuthModel: ObservableObject {
     // once even with no internet.
     func signOut() async {
         let session = reloadSession()
+        let forgetDevice = signingOutHook?()
         do {
             try tokenStore.deleteSession()
             pendingDelete = false
@@ -182,9 +186,24 @@ final class AuthModel: ObservableObject {
         password = ""
         storageFallback = nil
         state = .signedOut
-        if let session {
-            await authClient?.revoke(session)
+        guard var session else { return }
+        if let forgetDevice {
+            session = await usable(session)
+            await forgetDevice(session)
         }
+        await authClient?.revoke(session)
+    }
+
+    // The session is already gone from storage, so a refreshed copy is only
+    // used to finish signing out.
+    private func usable(_ session: AuthSession) async -> AuthSession {
+        guard TokenExpiry.isNearExpiry(expiresAt: session.accessTokenExpiresAt, at: Date()) else { return session }
+        if let running = refreshTask {
+            if case .success(let fresh) = await running.value { return fresh }
+            return session
+        }
+        if case .success(let fresh)? = await authClient?.withRefreshToken(session.refreshToken) { return fresh }
+        return session
     }
 
     // Checks the 60-second window before every API request.

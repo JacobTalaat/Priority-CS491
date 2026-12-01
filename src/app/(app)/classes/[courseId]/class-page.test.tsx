@@ -49,6 +49,7 @@ const details: CourseDetailsResponse = {
 
 const weightedGrade: CourseGradeResponse = {
   setupConfirmed: true,
+  setupSource: "student",
   engine: "weighted",
   letter: null,
   grade: { status: "calculated", percentage: 90 },
@@ -102,6 +103,7 @@ describe("ClassPageView", () => {
     const pointsGrade: CourseGradeResponse = {
       ...weightedGrade,
       setupConfirmed: false,
+      setupSource: null,
       engine: "points",
       breakdown: [],
       shares: [

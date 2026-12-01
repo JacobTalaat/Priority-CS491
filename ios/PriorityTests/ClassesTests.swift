@@ -36,11 +36,11 @@ final class APIFake: APIRequesting {
 
 func gradeJSON(
     id: String = "c1", grade: String, letter: String = "null", confirmed: Bool = true,
-    engine: String = "weighted", breakdown: String = "[]"
+    engine: String = "weighted", breakdown: String = "[]", source: String = #""student""#
 ) -> String {
     """
     {"course":{"id":"\(id)","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},
-     "setupConfirmed":\(confirmed),"engine":"\(engine)","letter":\(letter),"grade":\(grade),
+     "setupConfirmed":\(confirmed),"setupSource":\(source),"engine":"\(engine)","letter":\(letter),"grade":\(grade),
      "breakdown":\(breakdown),"finalExam":{"status":"no-final"},"shares":[]}
     """
 }
@@ -177,6 +177,31 @@ final class ClassFormatTests: XCTestCase {
         XCTAssertEqual(ClassFormat.categoryLine(category(percentage: nil, ungraded: 1)), "Nothing graded yet · 1 to go")
         XCTAssertEqual(ClassFormat.categoryLine(category(percentage: nil)), "No assignments in this category")
         XCTAssertEqual(ClassFormat.categoryLine(category(percentage: nil, earned: 2.5, graded: 1)), "2.5 bonus points · 1 graded")
+    }
+
+    @MainActor func testSyllabusWeightsAskToBeChecked() async {
+        let api = APIFake()
+        api.set("GET api/courses/c1/grade", gradeJSON(grade: #"{"status":"calculated","percentage":90}"#, source: #""syllabus""#))
+        let model = ClassDetailModel(courseId: "c1", api: api)
+        await model.load()
+        guard case .ready(let data) = model.phase else { return XCTFail("not ready") }
+        XCTAssertEqual(ClassFormat.weightedNote(source: data.setupSource),
+                       "Weights read from your Canvas syllabus. Check they match.")
+    }
+
+    @MainActor func testOlderServerWithoutASourceStillLoads() async {
+        let api = APIFake()
+        api.set("GET api/courses/c1/grade", """
+            {"course":{"id":"c1","name":"Algorithms","courseCode":null,"term":null},
+             "setupConfirmed":true,"engine":"weighted","letter":null,"grade":{"status":"calculated","percentage":90},
+             "breakdown":[],"finalExam":{"status":"no-final"},"shares":[]}
+            """)
+        let model = ClassDetailModel(courseId: "c1", api: api)
+        await model.load()
+        guard case .ready(let data) = model.phase else { return XCTFail("not ready") }
+        XCTAssertNil(data.setupSource)
+        XCTAssertEqual(ClassFormat.weightedNote(source: nil), "Weighted by the grade setup you confirmed.")
+        XCTAssertEqual(ClassFormat.weightedNote(source: "canvas"), "Weighted by your professor's Canvas weights.")
     }
 
     func testPercentKeepsAtMostOneDecimal() {

@@ -1,4 +1,4 @@
-import { createECDH, randomBytes } from "node:crypto";
+import { createECDH, generateKeyPairSync, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { readEnv } from "./env";
 
@@ -59,6 +59,100 @@ describe("readEnv", () => {
   });
 });
 
+describe("readEnv APNS variables", () => {
+  // .p8 files carry a PKCS#8 PEM, exactly what Apple's console hands out.
+  const apnsPrivateKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+  const pem = apnsPrivateKey.export({ type: "pkcs8", format: "pem" }).toString().trim();
+  const valid = {
+    APNS_KEY_ID: "KEY1234567",
+    APNS_TEAM_ID: "TEAM123456",
+    APNS_PRIVATE_KEY: pem,
+    APNS_BUNDLE_ID: "edu.priority.app",
+  };
+
+  it("returns null when none of the variables is set, empty strings included", () => {
+    expect(readEnv({}).apns).toBeNull();
+    expect(readEnv({
+      APNS_KEY_ID: "",
+      APNS_TEAM_ID: "",
+      APNS_PRIVATE_KEY: "",
+      APNS_BUNDLE_ID: "",
+    }).apns).toBeNull();
+  });
+
+  it("throws naming every missing variable when only some are set", () => {
+    const errorText = (() => {
+      try {
+        void readEnv({ APNS_KEY_ID: "KEY1234567" }).apns;
+        return "";
+      } catch (caught) {
+        return caught instanceof Error ? caught.message : String(caught);
+      }
+    })();
+    expect(errorText).toContain("APNS_TEAM_ID");
+    expect(errorText).toContain("APNS_PRIVATE_KEY");
+    expect(errorText).toContain("APNS_BUNDLE_ID");
+    expect(() =>
+      readEnv({ ...valid, APNS_BUNDLE_ID: undefined }).apns,
+    ).toThrow("Apple push is only partly configured");
+  });
+
+  it("parses a complete set and defaults the environment to sandbox", () => {
+    expect(readEnv(valid).apns).toEqual({
+      keyId: "KEY1234567",
+      teamId: "TEAM123456",
+      privateKeyPem: pem,
+      bundleId: "edu.priority.app",
+      environment: "sandbox",
+    });
+  });
+
+  it("honours APNS_ENVIRONMENT=production", () => {
+    expect(readEnv({ ...valid, APNS_ENVIRONMENT: "production" }).apns?.environment).toBe(
+      "production",
+    );
+  });
+
+  it("defaults APNS_ENVIRONMENT to sandbox when .env.example's empty string ships", () => {
+    expect(readEnv({ ...valid, APNS_ENVIRONMENT: "" }).apns?.environment).toBe("sandbox");
+  });
+
+  it("rejects an environment value that is neither sandbox nor production", () => {
+    expect(() => readEnv({ ...valid, APNS_ENVIRONMENT: "staging" }).apns).toThrow(
+      'APNS_ENVIRONMENT must be "sandbox" or "production"',
+    );
+  });
+
+  it("rejects a key id or team id of the wrong length", () => {
+    expect(() => readEnv({ ...valid, APNS_KEY_ID: "KEY123456" }).apns).toThrow(
+      "APNS_KEY_ID must be exactly 10 characters",
+    );
+    expect(() => readEnv({ ...valid, APNS_TEAM_ID: "TEAM12345678" }).apns).toThrow(
+      "APNS_TEAM_ID must be exactly 10 characters",
+    );
+  });
+
+  it("rejects a private key that does not parse at all", () => {
+    expect(() =>
+      readEnv({ ...valid, APNS_PRIVATE_KEY: "-----BEGIN PRIVATE KEY----- not a pem" }).apns,
+    ).toThrow("APNS_PRIVATE_KEY must be a .p8 private key PEM");
+  });
+
+  it("rejects a private key on a curve other than P-256", () => {
+    const p384Pem = generateKeyPairSync("ec", { namedCurve: "P-384" })
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString();
+    expect(() => readEnv({ ...valid, APNS_PRIVATE_KEY: p384Pem }).apns).toThrow(
+      "APNS_PRIVATE_KEY must be a P-256 (EC) private key",
+    );
+  });
+
+  it("accepts escaped \\n sequences as line breaks in the .p8 value", () => {
+    const escaped = pem.replace(/\r?\n/g, "\\n");
+    expect(readEnv({ ...valid, APNS_PRIVATE_KEY: escaped }).apns?.privateKeyPem).toBe(pem);
+  });
+});
+
 describe("CRON_SECRET", () => {
   it("throws naming CRON_SECRET when it is missing", () => {
     expect(() => readEnv({}).cronSecret).toThrow(
@@ -79,6 +173,57 @@ describe("CRON_SECRET", () => {
   it("accepts a secret of at least 32 characters", () => {
     const secret = "cron-secret-that-is-at-least-thirty-two-characters-long";
     expect(readEnv({ CRON_SECRET: secret }).cronSecret).toBe(secret);
+  });
+});
+
+describe("SYNC_ALERT_WEBHOOK_URL", () => {
+  it("returns null when it is unset", () => {
+    expect(readEnv({}).syncAlertWebhookUrl).toBeNull();
+  });
+
+  it("returns null when it is blank", () => {
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: "" }).syncAlertWebhookUrl).toBeNull();
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: "   " }).syncAlertWebhookUrl).toBeNull();
+  });
+
+  it("throws naming SYNC_ALERT_WEBHOOK_URL when it is not a URL at all", () => {
+    expect(() => readEnv({ SYNC_ALERT_WEBHOOK_URL: "not a url" }).syncAlertWebhookUrl).toThrow(
+      "SYNC_ALERT_WEBHOOK_URL"
+    );
+  });
+
+  it("rejects a plain http URL even on a Discord host", () => {
+    expect(() =>
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: "http://discord.com/api/webhooks/1/secret" }).syncAlertWebhookUrl
+    ).toThrow("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL");
+  });
+
+  it("rejects a host that is not Discord", () => {
+    expect(() =>
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: "https://slack.example.com/api/webhooks/1/x" }).syncAlertWebhookUrl
+    ).toThrow("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL");
+  });
+
+  it("rejects a Discord host whose path is not a webhook path", () => {
+    expect(() =>
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: "https://discord.com/api/other" }).syncAlertWebhookUrl
+    ).toThrow("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL");
+  });
+
+  it("accepts a Discord webhook URL on discord.com", () => {
+    const url = "https://discord.com/api/webhooks/12345/really-a-secret";
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: url }).syncAlertWebhookUrl).toBe(url);
+  });
+
+  it("accepts a Discord webhook URL on discordapp.com", () => {
+    const url = "https://discordapp.com/api/webhooks/12345/really-a-secret";
+    expect(readEnv({ SYNC_ALERT_WEBHOOK_URL: url }).syncAlertWebhookUrl).toBe(url);
+  });
+
+  it("accepts a webhook URL surrounded by whitespace", () => {
+    expect(
+      readEnv({ SYNC_ALERT_WEBHOOK_URL: " https://discord.com/api/webhooks/1/x " }).syncAlertWebhookUrl
+    ).toBe("https://discord.com/api/webhooks/1/x");
   });
 });
 

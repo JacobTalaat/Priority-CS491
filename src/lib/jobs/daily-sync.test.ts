@@ -6,6 +6,7 @@ const {
   mockSyncRunUpdate,
   mockSyncRunFindUniqueOrThrow,
   mockSyncAttemptFindMany,
+  mockSyncAttemptCount,
   mockSyncAttemptCreate,
   mockSyncAttemptUpdate,
   mockSyncFailureCreate,
@@ -13,12 +14,14 @@ const {
   mockAcquireSyncLock,
   mockReleaseSyncLock,
   mockDeliverGradePosted,
+  mockAlertFinishedRun,
 } = vi.hoisted(() => ({
   mockUserFindMany: vi.fn(),
   mockSyncRunUpsert: vi.fn(),
   mockSyncRunUpdate: vi.fn(),
   mockSyncRunFindUniqueOrThrow: vi.fn(),
   mockSyncAttemptFindMany: vi.fn(),
+  mockSyncAttemptCount: vi.fn(),
   mockSyncAttemptCreate: vi.fn(),
   mockSyncAttemptUpdate: vi.fn(),
   mockSyncFailureCreate: vi.fn(),
@@ -26,13 +29,14 @@ const {
   mockAcquireSyncLock: vi.fn(),
   mockReleaseSyncLock: vi.fn(),
   mockDeliverGradePosted: vi.fn(),
+  mockAlertFinishedRun: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findMany: mockUserFindMany },
     syncRun: { upsert: mockSyncRunUpsert, update: mockSyncRunUpdate, findUniqueOrThrow: mockSyncRunFindUniqueOrThrow },
-    syncAttempt: { findMany: mockSyncAttemptFindMany, create: mockSyncAttemptCreate, update: mockSyncAttemptUpdate },
+    syncAttempt: { findMany: mockSyncAttemptFindMany, count: mockSyncAttemptCount, create: mockSyncAttemptCreate, update: mockSyncAttemptUpdate },
     syncFailure: { create: mockSyncFailureCreate },
   },
 }));
@@ -45,6 +49,10 @@ vi.mock("@/lib/import/sync", () => ({
 
 vi.mock("@/lib/grade-posted-notify", () => ({
   deliverGradePostedNotifications: mockDeliverGradePosted,
+}));
+
+vi.mock("@/lib/jobs/sync-alerts", () => ({
+  alertFinishedRun: mockAlertFinishedRun,
 }));
 
 import { CanvasError } from "@/lib/canvas";
@@ -173,12 +181,14 @@ describe("runDailyTick", () => {
       row.outcome = data.outcome;
       return { ...row };
     });
+    mockSyncAttemptCount.mockReset().mockResolvedValue(0);
     mockSyncFailureCreate.mockReset().mockResolvedValue({});
     mockSyncUser.mockReset().mockResolvedValue(okSync());
     mockAcquireSyncLock.mockReset().mockResolvedValue(true);
     mockReleaseSyncLock.mockReset().mockResolvedValue(undefined);
     mockDeliverGradePosted.mockReset();
     mockDeliverGradePosted.mockResolvedValue({ attempted: 0, suppressed: 0 });
+    mockAlertFinishedRun.mockReset().mockResolvedValue("posted");
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -358,9 +368,7 @@ describe("runDailyTick", () => {
       },
     });
     expect(mockReleaseSyncLock).toHaveBeenCalledTimes(2);
-    expect(console.error).toHaveBeenCalledWith(
-      expect.stringMatching(/^daily-sync: runId=run-1 kind=unauthorized/)
-    );
+    expect(console.error).toHaveBeenCalledWith("daily-sync: runId=run-1 kind=unauthorized sync failed for one user");
   });
 
   it("releases the lock on failure as well", async () => {
@@ -442,5 +450,88 @@ describe("runDailyTick", () => {
       finished: true,
     });
     expect(console.error).toHaveBeenCalledWith("grade-posted: delivery failed for one user");
+  });
+
+  it("alerts exactly once, on the tick that finishes the run", async () => {
+    const { clock, advance } = makeClock();
+    mockUserFindMany.mockResolvedValue([{ id: "user-a" }, { id: "user-b" }, { id: "user-c" }]);
+    mockSyncUser.mockImplementation(async () => {
+      advance(30_000);
+      return okSync();
+    });
+    const first = await runDailyTick(clock);
+    expect(first.finished).toBe(false);
+    expect(mockAlertFinishedRun).not.toHaveBeenCalled();
+
+    await runDailyTick(clock);
+    expect(mockAlertFinishedRun).toHaveBeenCalledTimes(1);
+    expect(mockAlertFinishedRun).toHaveBeenCalledWith("run-1");
+  });
+
+  it("alerts before returning, with finishedAt already written", async () => {
+    const { clock, advance } = makeClock();
+    mockUserFindMany.mockResolvedValue([{ id: "user-a" }, { id: "user-b" }]);
+    mockSyncUser.mockImplementation(async () => {
+      advance(30_000);
+      return okSync();
+    });
+    mockAlertFinishedRun.mockImplementation(async () => {
+      expect(runRows[0].finishedAt).not.toBeNull();
+      return "logged";
+    });
+    const result = await runDailyTick(clock);
+    expect(result.finished).toBe(true);
+    expect(mockAlertFinishedRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("an alert failure is logged as one fixed line and never changes the tick result", async () => {
+    mockUserFindMany.mockResolvedValue([{ id: "user-a" }, { id: "user-b" }]);
+    mockAlertFinishedRun.mockRejectedValue(new Error("alert exploded"));
+    const { clock } = makeClock();
+    await expect(runDailyTick(clock)).resolves.toMatchObject({
+      day: "2026-10-22",
+      attemptedThisTick: 2,
+      remaining: 0,
+      usersSucceeded: 2,
+      usersFailed: 0,
+      gradesPosted: 0,
+      finished: true,
+    });
+    expect(console.error).toHaveBeenCalledWith("daily-sync alert: failed to send the alert");
+  });
+
+  it("does not finish a run while another tick holds an attempt in flight", async () => {
+    // user-a was claimed by an earlier (still running) tick; nobody is owed now.
+    attemptRows.push(failedSyncAttempt("user-a", TICK_INSTANT.getTime()));
+    mockUserFindMany.mockResolvedValue([{ id: "user-a" }]);
+    mockSyncAttemptCount.mockResolvedValue(1);
+    const { clock } = makeClock();
+    const result = await runDailyTick(clock);
+    expect(result).toMatchObject({ remaining: 0, finished: false });
+    expect(mockSyncRunUpdate).not.toHaveBeenCalled();
+    expect(runRows[0].finishedAt).toBeNull();
+    expect(mockAlertFinishedRun).not.toHaveBeenCalled();
+  });
+
+  it("finishes and alerts once the in-flight attempt is done", async () => {
+    attemptRows.push({
+      id: "attempt-user-a",
+      runId: "run-1",
+      userId: "user-a",
+      startedAt: TICK_INSTANT,
+      finishedAt: TICK_INSTANT,
+      outcome: "succeeded",
+    });
+    mockUserFindMany.mockResolvedValue([{ id: "user-a" }]);
+    const { clock } = makeClock();
+    const result = await runDailyTick(clock);
+    expect(result).toMatchObject({ remaining: 0, finished: true });
+    expect(mockSyncRunUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ finishedAt: expect.any(Date) }),
+      })
+    );
+    expect(mockAlertFinishedRun).toHaveBeenCalledTimes(1);
+    expect(mockAlertFinishedRun).toHaveBeenCalledWith("run-1");
   });
 });

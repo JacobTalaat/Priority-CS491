@@ -38,6 +38,8 @@ struct ClassGradeResponse: Decodable, Equatable {
 
     let course: Course
     let setupConfirmed: Bool
+    // "student", "canvas", or "syllabus"; missing on an older server.
+    let setupSource: String?
     let engine: String
     let letter: String?
     let grade: ClassGrade
@@ -93,6 +95,18 @@ enum ClassFormat {
     static func subtitle(code: String?, term: String?) -> String {
         let parts = [code, term].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? "Imported from Canvas" : parts.joined(separator: " · ")
+    }
+
+    // Under a weighted grade: whose weights these are, as the website says it.
+    static func weightedNote(source: String?) -> String {
+        switch source {
+        case "syllabus":
+            return "Weights read from your Canvas syllabus. Check they match."
+        case "canvas":
+            return "Weighted by your professor's Canvas weights."
+        default:
+            return "Weighted by the grade setup you confirmed."
+        }
     }
 
     static func unsupportedDetail(_ reason: String?) -> String {

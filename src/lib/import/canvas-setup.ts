@@ -76,6 +76,20 @@ export async function applyCanvasSetup(courseId: string): Promise<void> {
     }
     return;
   }
+  // Weights the professor set in Canvas outrank a syllabus read.
+  if (existing?.source === "syllabus") {
+    await prisma.courseGradeSetup.updateMany({
+      where: { courseId, source: "syllabus" },
+      data: {
+        categories: built.categories,
+        assignmentMappings: built.assignmentMappings,
+        finalExamWeight: built.finalExamWeight,
+        source: "canvas",
+        confirmedAt: new Date(),
+      },
+    });
+    return;
+  }
   if (!existing) {
     try {
       await prisma.courseGradeSetup.create({

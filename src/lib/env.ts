@@ -1,5 +1,5 @@
 import "server-only";
-import { createECDH } from "node:crypto";
+import { createECDH, createPrivateKey, type KeyObject } from "node:crypto";
 import { parseSupabasePublishableKey, parseSupabaseUrl } from "./public-env";
 
 const DEFAULT_CANVAS_BASE_URL = "https://canvas.instructure.com";
@@ -8,6 +8,7 @@ const MICRO_DECIMAL_PATTERN = /^\d+(\.\d{1,6})?$/;
 const MICROS_PER_DOLLAR = BigInt(1000000);
 const MAX_PRICE_MICROS = BigInt(1000) * MICROS_PER_DOLLAR;
 const LOCAL_AI_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const DISCORD_WEBHOOK_HOSTS = new Set(["discord.com", "discordapp.com"]);
 
 export type Env = {
   readonly databaseUrl: string;
@@ -28,6 +29,8 @@ export type Env = {
   readonly vapidPrivateKey: string;
   readonly vapidSubject: string;
   readonly cronSecret: string;
+  readonly syncAlertWebhookUrl: string | null;
+  readonly apns: ApnsConfig | null;
 };
 
 function requireValue(name: string, value: string | undefined): string {
@@ -73,6 +76,37 @@ function requirePriceMicros(name: string, value: string | undefined): number {
 }
 
 export type EnvSource = Record<string, string | undefined>;
+
+// Apple push (APNs). Everything is optional as a set: with all four unset the
+// app still boots and web push still works, since the iPhone app simply gets
+// no pushes. But a half-set set is a mistake worth naming, and a malformed
+// .p8 only surfaces here.
+export type ApnsConfig = {
+  readonly keyId: string;
+  readonly teamId: string;
+  readonly privateKeyPem: string;
+  readonly bundleId: string;
+  readonly environment: "sandbox" | "production";
+};
+
+const APNS_ENVIRONMENTS = new Set(["sandbox", "production"]);
+
+function requireApnsPem(name: string, value: string): string {
+  // The .p8 file is usually pasted into one env line, so escaped "\n"
+  // sequences are accepted alongside real multi-line values.
+  const pem = value.replace(/\\n/g, "\n").trim();
+  let key: KeyObject;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    throw new Error(`${name} must be a .p8 private key PEM`);
+  }
+  const jwk = key.export({ format: "jwk" }) as { crv?: string };
+  if (jwk.crv !== "P-256") {
+    throw new Error(`${name} must be a P-256 (EC) private key`);
+  }
+  return pem;
+}
 
 export function readEnv(source: EnvSource): Env {
   return {
@@ -227,6 +261,69 @@ export function readEnv(source: EnvSource): Env {
         throw new Error("CRON_SECRET must be at least 32 characters");
       }
       return value;
+    },
+    get syncAlertWebhookUrl(): string | null {
+      const raw = source.SYNC_ALERT_WEBHOOK_URL;
+      if (raw === undefined || raw.trim() === "") {
+        return null;
+      }
+      const value = raw.trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(value);
+      } catch {
+        throw new Error("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL with a path starting /api/webhooks/");
+      }
+      if (
+        parsed.protocol !== "https:" ||
+        !DISCORD_WEBHOOK_HOSTS.has(parsed.hostname) ||
+        !parsed.pathname.startsWith("/api/webhooks/")
+      ) {
+        throw new Error(
+          "SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL (host discord.com or discordapp.com) with a path starting /api/webhooks/"
+        );
+      }
+      return value;
+    },
+    get apns(): ApnsConfig | null {
+      const keyId = source.APNS_KEY_ID?.trim();
+      const teamId = source.APNS_TEAM_ID?.trim();
+      const privateKey = source.APNS_PRIVATE_KEY?.trim();
+      const bundleId = source.APNS_BUNDLE_ID?.trim();
+      if (!keyId && !teamId && !privateKey && !bundleId) {
+        return null;
+      }
+      const values = [
+        { name: "APNS_KEY_ID", value: keyId },
+        { name: "APNS_TEAM_ID", value: teamId },
+        { name: "APNS_PRIVATE_KEY", value: privateKey },
+        { name: "APNS_BUNDLE_ID", value: bundleId },
+      ];
+      const missing = values.filter((entry) => !entry.value).map((entry) => entry.name);
+      if (missing.length > 0) {
+        throw new Error(
+          `Apple push is only partly configured. Set ${missing.join(", ")} too, or clear every APNS_* variable.`,
+        );
+      }
+      if (keyId!.length !== 10) {
+        throw new Error("APNS_KEY_ID must be exactly 10 characters");
+      }
+      if (teamId!.length !== 10) {
+        throw new Error("APNS_TEAM_ID must be exactly 10 characters");
+      }
+      const rawEnvironment = source.APNS_ENVIRONMENT?.trim();
+      if (rawEnvironment && !APNS_ENVIRONMENTS.has(rawEnvironment)) {
+        throw new Error('APNS_ENVIRONMENT must be "sandbox" or "production"');
+      }
+      return {
+        keyId: keyId!,
+        teamId: teamId!,
+        privateKeyPem: requireApnsPem("APNS_PRIVATE_KEY", privateKey!),
+        bundleId: bundleId!,
+        // `||` rather than `??`: the empty string .env.example ships should
+        // mean "default", not a malformed answer.
+        environment: (rawEnvironment || "sandbox") as "sandbox" | "production",
+      };
     },
   };
 }
