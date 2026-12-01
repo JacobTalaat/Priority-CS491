@@ -87,16 +87,17 @@ the session and shows "Couldn't reach Priority. Check your connection."
 
 ## Where tokens live
 
-Nothing is ever written to `UserDefaults` or to logs. The whole session (access token, refresh token
+No token or password is ever written to `UserDefaults` or to logs. The whole session (access token, refresh token
 and expiry, one JSON payload) is a single Keychain generic password item with service
 `com.prioritycapstone.Priority` and accessibility
 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so it survives restarts but never syncs to other
 devices; every `SecItemAdd`/`SecItemDelete`/`SecItemCopyMatching` status is checked in
-`ios/Priority/TokenStore.swift`. The only things `UserDefaults` holds are two non-secret flags: the
-sign-out delete that failed must be retried next launch, and whether the notification prompt has
-already been shown once this install (so it is never shown twice). The APNs device token is not
-stored anywhere; it lives in memory only and is re-posted to `/api/devices` on every launch, sign-in
-and return to the foreground, so the request is idempotent and repairs a vanished registration row.
+`ios/Priority/TokenStore.swift`. `UserDefaults` holds non-secret values only: the sign-out delete
+that failed must be retried next launch, whether the notification prompt has already been shown once
+this install (so it is never shown twice), and the Appearance choice (System, Light or Dark). The
+APNs device token is not stored anywhere; it lives in memory only and is re-posted to `/api/devices`
+on every launch, sign-in and return to the foreground, so the request is idempotent and repairs a
+vanished registration row.
 
 Sign-in error messages match the website exactly:
 
@@ -106,6 +107,25 @@ Sign-in error messages match the website exactly:
 | `email_not_confirmed` | Confirm your email first. Check your inbox for the link. |
 | network failure | Couldn't reach Priority. Check your connection. |
 | anything else | Something went wrong. Please try again. |
+
+## Light and dark mode
+
+The app follows the system appearance by default and also offers a manual choice: **Account →
+Appearance**, with System, Light and Dark (default System). The choice is stored in `UserDefaults`
+under the `appearance` key and applied once at the app root via `preferredColorScheme`, so every
+screen switches together and an unknown stored value falls back to System.
+
+Text and surface colors come from `ios/Priority/Theme.swift`, which defines light and dark values for
+each token as dynamic `UIColor`s backed by the trait environment. Dark values are the palette the app
+has always had; light values match the website's `html[data-theme="light"]` tokens in
+`src/app/globals.css`. The accent and launch colors come from the asset catalog, which follows the
+same split: AccentColor and LaunchBackground carry a light default and a dark appearance, and the
+LaunchMark imageset ships light PNGs as the default with the original dark PNGs as the dark
+appearance (`ios/design/render-icon.swift` renders both sets). Native controls (lists, toolbars,
+toggles, pickers) use the system colors that iOS picks for the active appearance.
+
+The launch screen always follows the phone's setting, so a Light or Dark choice that differs from the
+phone shows the phone's color for a moment at launch.
 
 ## Tests
 

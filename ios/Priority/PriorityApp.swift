@@ -8,6 +8,8 @@ struct PriorityApp: App {
     // happen in exactly one place.
     @StateObject private var model: AuthModel
     @StateObject private var notifications: NotificationsModel
+    // The Appearance setting lives here so every screen follows it.
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
 
     init() {
         let authModel = AuthModel()
@@ -54,6 +56,7 @@ struct PriorityApp: App {
                 guard phase == .active, model.state == .signedIn else { return }
                 Task { await notifications.refresh() }
             }
+            .preferredColorScheme(appearance.colorScheme)
         }
     }
 }

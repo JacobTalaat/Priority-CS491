@@ -50,8 +50,6 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
-	<key>UIUserInterfaceStyle</key>
-	<string>Dark</string>
 	<!-- Supabase Auth + Priority API endpoints; values come from ios/Config.xcconfig -->
 	<key>SUPABASE_URL</key>
 	<string>$(SUPABASE_URL)</string>

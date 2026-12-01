@@ -5,6 +5,7 @@ struct AccountView: View {
     @StateObject private var model: AccountModel
     @State private var confirmingLogOut = false
     @State private var loggingOut = false
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
 
     init(auth: AuthModel) {
         self.auth = auth
@@ -25,7 +26,7 @@ struct AccountView: View {
                     row("Email", value: model.email)
                     row("Last synced", value: model.lastSynced)
                 }
-                .listRowBackground(TodayView.surface)
+                .listRowBackground(Theme.surface)
 
                 Section {
                     NavigationLink {
@@ -33,18 +34,29 @@ struct AccountView: View {
                     } label: {
                         Label("Notifications", systemImage: "bell")
                     }
-                    LabeledContent("Version", value: version)
+                    Picker(selection: $appearance) {
+                        ForEach(Appearance.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    } label: {
+                        Label("Appearance", systemImage: "circle.lefthalf.filled")
+                    }
+                    LabeledContent {
+                        Text(version).foregroundStyle(Theme.secondary)
+                    } label: {
+                        Text("Version")
+                    }
                 }
-                .listRowBackground(TodayView.surface)
+                .listRowBackground(Theme.surface)
 
                 Section {
                     Button("Log out", role: .destructive) { confirmingLogOut = true }
                         .disabled(loggingOut)
                 }
-                .listRowBackground(TodayView.surface)
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
-            .background(TodayView.background)
+            .background(Theme.background)
             .navigationTitle("Account")
             .toolbar { BrandToolbarItem() }
             .refreshable { await Task { await model.load() }.value }
@@ -62,8 +74,8 @@ struct AccountView: View {
         LabeledContent(label) {
             switch value {
             case .loading: ProgressView()
-            case .loaded(let text): Text(text).textSelection(.enabled)
-            case .unavailable: Text("Couldn't load")
+            case .loaded(let text): Text(text).textSelection(.enabled).foregroundStyle(Theme.secondary)
+            case .unavailable: Text("Couldn't load").foregroundStyle(Theme.secondary)
             }
         }
     }

@@ -18,6 +18,5 @@ struct MainView: View {
                 .tag(AppTab.account)
         }
         .tint(.accentColor)
-        .preferredColorScheme(.dark)
     }
 }
