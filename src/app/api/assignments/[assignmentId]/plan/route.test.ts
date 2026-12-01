@@ -5,12 +5,20 @@ const {
   mockUserFindUnique,
   mockAssignmentFindFirst,
   mockPlanAssignment,
+  mockPlanFindUnique,
+  mockPlanUpsert,
 } = vi.hoisted(() => ({
   mockVerifyAccessToken: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockAssignmentFindFirst: vi.fn(),
   mockPlanAssignment: vi.fn(),
+  mockPlanFindUnique: vi.fn(),
+  mockPlanUpsert: vi.fn(),
 }));
+
+// The plan row the mocked database holds, shared by the cache read, the
+// upsert and the GET read so the cache behaves like one store.
+const store = vi.hoisted(() => ({ row: null as Record<string, unknown> | null }));
 
 vi.mock("@/lib/supabase", () => ({
   verifyAccessToken: mockVerifyAccessToken,
@@ -20,6 +28,10 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: mockUserFindUnique },
     assignment: { findFirst: mockAssignmentFindFirst },
+    assignmentPlan: {
+      findUnique: mockPlanFindUnique,
+      upsert: mockPlanUpsert,
+    },
   },
 }));
 
@@ -28,7 +40,7 @@ vi.mock("@/lib/plan-steps", async (importOriginal) => {
   return { ...actual, planAssignment: mockPlanAssignment };
 });
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const ASSIGNMENT_ROW = {
   title: "Project proposal",
@@ -48,7 +60,7 @@ function authUserRow() {
   return { id: "user-1", email: "student@example.com" };
 }
 
-function request(body?: unknown, withSession = true): Request {
+function postRequest(body?: unknown, withSession = true): Request {
   const headers = new Headers();
   if (withSession) {
     headers.set("Authorization", "Bearer session-token");
@@ -57,6 +69,17 @@ function request(body?: unknown, withSession = true): Request {
     method: "POST",
     headers,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function getRequest(withSession = true): Request {
+  const headers = new Headers();
+  if (withSession) {
+    headers.set("Authorization", "Bearer session-token");
+  }
+  return new Request("http://localhost/api/assignments/assignment-1/plan", {
+    method: "GET",
+    headers,
   });
 }
 
@@ -74,6 +97,14 @@ function rawRequest(rawBody: string, withSession = true): Request {
 
 const context = { params: Promise.resolve({ assignmentId: "assignment-1" }) };
 
+const FULL_PLAN = (steps: typeof STEPS) => ({
+  steps,
+  totalMinutes: 80,
+  planTotalMinutes: 80,
+  remainingSteps: 0,
+  cached: false,
+});
+
 describe("POST /api/assignments/[assignmentId]/plan", () => {
   beforeEach(() => {
     mockVerifyAccessToken.mockReset().mockResolvedValue({
@@ -83,10 +114,23 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
     mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
     mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
     mockPlanAssignment.mockReset().mockResolvedValue({ ok: true, steps: STEPS });
+    mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
+    mockPlanUpsert.mockReset().mockImplementation(async ({ where, create, update }: { where: { userId_assignmentId: { userId: string; assignmentId: string } }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
+      const key = where.userId_assignmentId;
+      const existing =
+        store.row !== null &&
+        store.row.userId === key.userId &&
+        store.row.assignmentId === key.assignmentId
+          ? store.row
+          : null;
+      store.row = existing ? { ...existing, ...update } : { ...create };
+      return store.row;
+    });
+    store.row = null;
   });
 
-  it("plans the authenticated student's assignment found through a current course", async () => {
-    const response = await POST(request(), context);
+  it("plans the authenticated student's assignment found through a current course, uncached on first call", async () => {
+    const response = await POST(postRequest(), context);
     const body = await response.json();
 
     expect(response.status).toBe(200);
@@ -111,16 +155,83 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
       },
       "user-1"
     );
-    expect(body).toEqual({ steps: STEPS, totalMinutes: 80 });
+    expect(body).toEqual(FULL_PLAN(STEPS));
+    expect(store.row).toMatchObject({ totalMinutes: 80 });
   });
 
-  it("passes tonight's hours through to the planner", async () => {
-    await POST(request({ hoursAvailable: 2 }), context);
-    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBe(2);
+  it("serves the saved plan on a second identical request without calling the planner again", async () => {
+    const first = await POST(postRequest(), context);
+    expect(await first.json()).toEqual(FULL_PLAN(STEPS));
+
+    mockPlanAssignment.mockClear();
+    mockPlanUpsert.mockClear();
+    const second = await POST(postRequest(), context);
+    const body = await second.json();
+
+    expect(second.status).toBe(200);
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+    expect(body).toEqual({ ...FULL_PLAN(STEPS), cached: true });
+  });
+
+  it("changing only tonight's hours never calls the AI again", async () => {
+    await POST(postRequest(), context);
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+
+    const second = await POST(postRequest({ hoursAvailable: 4 }), context);
+    const body = await second.json();
+
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
+    expect(body).toEqual({ ...FULL_PLAN(STEPS), cached: true });
+  });
+
+  it("slices tonight's steps off the cached full plan", async () => {
+    await POST(postRequest(), context);
+    // 0.5h is 30 minutes: the 15-minute first step fits, the 45-minute second
+    // does not, so tonight is the first step alone.
+    const second = await POST(postRequest({ hoursAvailable: 0.5 }), context);
+    const body = await second.json();
+
+    expect(body).toEqual({
+      steps: [STEPS[0]],
+      totalMinutes: 15,
+      planTotalMinutes: 80,
+      remainingSteps: 2,
+      cached: true,
+    });
+  });
+
+  it("keeps the first step even when it alone overruns tonight's budget", async () => {
+    mockPlanAssignment.mockResolvedValue({
+      ok: true,
+      steps: [
+        { title: "Read the brief", minutes: 40 },
+        { title: "Write a draft", minutes: 20 },
+        { title: "Polish", minutes: 10 },
+      ],
+    });
+    await POST(postRequest(), context);
+
+    const second = await POST(postRequest({ hoursAvailable: 0.5 }), context);
+    const body = await second.json();
+
+    expect(body).toEqual({
+      steps: [{ title: "Read the brief", minutes: 40 }],
+      totalMinutes: 40,
+      planTotalMinutes: 70,
+      remainingSteps: 2,
+      cached: true,
+    });
+  });
+
+  it("always plans the full assignment: tonight's hours never reach the planner", async () => {
+    await POST(postRequest({ hoursAvailable: 2 }), context);
+    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBeNull();
   });
 
   it("accepts an empty JSON object and a body-less request", async () => {
-    for (const req of [request({}), request()]) {
+    for (const req of [postRequest({}), postRequest()]) {
       const response = await POST(req, context);
       expect(response.status).toBe(200);
       expect(mockPlanAssignment.mock.calls.at(-1)![0].hoursAvailable).toBeNull();
@@ -128,7 +239,7 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
   });
 
   it("rejects a non-object body and invalid JSON", async () => {
-    const arrayResponse = await POST(request([1, 2]), context);
+    const arrayResponse = await POST(postRequest([1, 2]), context);
     expect(arrayResponse.status).toBe(400);
     await expect(arrayResponse.json()).resolves.toEqual({ error: "Invalid JSON body." });
 
@@ -142,7 +253,7 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
 
   it("rejects hoursAvailable that are not numbers or outside 0.5 to 12", async () => {
     for (const hoursAvailable of [0, 0.25, -1, 12.5, "2", null, true]) {
-      const response = await POST(request({ hoursAvailable }), context);
+      const response = await POST(postRequest({ hoursAvailable }), context);
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({
         error: "Send hoursAvailable as a number of hours between 0.5 and 12.",
@@ -153,60 +264,134 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
   });
 
   it("accepts the hours bounds 0.5 and 12", async () => {
-    await POST(request({ hoursAvailable: 0.5 }), context);
-    expect(mockAssignmentFindFirst).toHaveBeenCalledTimes(1);
-    expect(mockPlanAssignment.mock.calls[0][0].hoursAvailable).toBe(0.5);
-
-    await POST(request({ hoursAvailable: 12 }), context);
-    expect(mockPlanAssignment.mock.calls[1][0].hoursAvailable).toBe(12);
+    for (const [hoursAvailable, expectedSteps] of [
+      [0.5, [STEPS[0]]],
+      [12, STEPS],
+    ] as const) {
+      const response = await POST(postRequest({ hoursAvailable }), context);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.steps).toEqual(expectedSteps);
+    }
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
   });
 
   it("returns 404 for an assignment outside the student's current courses", async () => {
     mockAssignmentFindFirst.mockResolvedValue(null);
-    const response = await POST(request(), context);
+    const response = await POST(postRequest(), context);
     expect(response.status).toBe(404);
     await expect(response.json()).resolves.toEqual({ error: "Assignment not found." });
     expect(mockPlanAssignment).not.toHaveBeenCalled();
   });
 
   it("requires an app session", async () => {
-    const response = await POST(request(undefined, false), context);
+    const response = await POST(postRequest(undefined, false), context);
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toEqual({ error: "Unauthorized" });
     expect(mockAssignmentFindFirst).not.toHaveBeenCalled();
     expect(mockPlanAssignment).not.toHaveBeenCalled();
   });
 
-  it("maps a used-up AI budget to 503 with a plain message", async () => {
+  it("maps a used-up AI budget to 503 with a plain message and saves no plan", async () => {
     mockPlanAssignment.mockResolvedValue({
       ok: false,
       error:
         "Priority's AI budget for this month is used up, so it couldn't plan this assignment. Try again next month.",
       capReached: true,
     });
-    const response = await POST(request(), context);
+    const response = await POST(postRequest(), context);
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({
       error:
         "Priority's AI budget for this month is used up, so it couldn't plan this assignment. Try again next month.",
     });
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+    expect(store.row).toBeNull();
   });
 
-  it("maps other AI failures to 502 with a generic message", async () => {
+  it("maps other AI failures to 502 with a generic message and saves no plan", async () => {
     mockPlanAssignment.mockResolvedValue({
       ok: false,
       error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
       capReached: false,
     });
-    const response = await POST(request(), context);
+    const response = await POST(postRequest(), context);
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toEqual({
       error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
     });
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+    expect(store.row).toBeNull();
+  });
+
+  it("keeps the saved row alive when a re-plan fails", async () => {
+    await POST(postRequest(), context);
+    mockPlanAssignment.mockResolvedValue({
+      ok: false,
+      error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+      capReached: false,
+    });
+    // The assignment's inputs change, so the cache is skipped and the AI is
+    // tried again — and the old row must survive the failure.
+    mockAssignmentFindFirst.mockResolvedValue({ ...ASSIGNMENT_ROW, pointsPossible: 101 });
+    const response = await POST(postRequest(), context);
+    expect(response.status).toBe(502);
+    expect(store.row).toMatchObject({ totalMinutes: 80 });
+    expect(mockPlanUpsert).toHaveBeenCalledTimes(1);
   });
 
   it("forces dynamic rendering", async () => {
     const { dynamic } = await import("./route");
     expect(dynamic).toBe("force-dynamic");
+  });
+});
+
+describe("GET /api/assignments/[assignmentId]/plan", () => {
+  beforeEach(() => {
+    mockVerifyAccessToken.mockReset().mockResolvedValue({
+      authUserId: "auth-user-1",
+      email: "student@example.com",
+    });
+    mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
+    mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
+    mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
+    store.row = null;
+  });
+
+  it("returns the saved full plan", async () => {
+    store.row = {
+      assignmentId: "assignment-1",
+      userId: "user-1",
+      steps: STEPS,
+      totalMinutes: 80,
+      inputHash: "abc",
+    };
+    const response = await GET(getRequest(), context);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      steps: STEPS,
+      totalMinutes: 80,
+      cached: true,
+    });
+  });
+
+  it("answers 404 when no plan has been made yet", async () => {
+    const response = await GET(getRequest(), context);
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "No plan yet." });
+  });
+
+  it("answers 404 for an assignment outside the student's current courses", async () => {
+    mockAssignmentFindFirst.mockResolvedValue(null);
+    const response = await GET(getRequest(), context);
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "Assignment not found." });
+  });
+
+  it("requires an app session", async () => {
+    const response = await GET(getRequest(false), context);
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "Unauthorized" });
+    expect(mockAssignmentFindFirst).not.toHaveBeenCalled();
   });
 });

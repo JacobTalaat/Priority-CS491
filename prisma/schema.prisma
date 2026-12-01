@@ -47,6 +47,7 @@ model User {
   syncFailures      SyncFailure[]
   nightlyDeliveries NightlyDelivery[]
   recoveryCodes     RecoveryCode[]
+  assignmentPlans   AssignmentPlan[]
 }
 
 model Course {
@@ -139,6 +140,7 @@ model Assignment {
   gradePostedEvents GradePostedEvent[]
   states          ItemState[]
   events          ItemEvent[]
+  plans           AssignmentPlan[]
 
   @@unique([courseId, canvasId])
   @@index([courseId, dueAt])
@@ -380,6 +382,28 @@ model NightlyDelivery {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, day])
+}
+
+// One saved AI plan per student per assignment, keyed by the student the same
+// way ItemState is, so two students never share a plan. The plan is the FULL
+// work estimate, never capped by tonight's hours, so changing the hours
+// budget never calls the AI again. inputHash carries a cache version plus the
+// exact inputs the plan was made from: a row matching the assignment's
+// current inputs is a cache hit, and a row that no longer matches is ignored
+// until a new plan replaces it.
+model AssignmentPlan {
+  userId       String
+  assignmentId String
+  steps        Json // [{title, minutes}]
+  totalMinutes Int
+  inputHash    String // sha256 of PLAN_CACHE_VERSION + the plan inputs
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, assignmentId])
 }
 
 // One single-use code per row, shown once at setup so the student can still

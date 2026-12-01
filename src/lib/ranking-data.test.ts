@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockCourseFindMany, mockItemStateFindMany } = vi.hoisted(() => ({
+const { mockCourseFindMany, mockItemStateFindMany, mockSavedPlansFindMany } = vi.hoisted(() => ({
   mockCourseFindMany: vi.fn(),
   mockItemStateFindMany: vi.fn(),
+  mockSavedPlansFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     course: { findMany: mockCourseFindMany },
     itemState: { findMany: mockItemStateFindMany },
+    assignmentPlan: { findMany: mockSavedPlansFindMany },
   },
 }));
 
 import { loadOpenWork } from "./ranking-data";
+import { planInputHash } from "./plan-cache";
 import { reasonFor } from "./item-reason";
 import { rankOpenWork, type OpenWorkItem, type RankedItem } from "./ranking";
 
@@ -36,6 +39,7 @@ describe("loadOpenWork", () => {
   beforeEach(() => {
     mockCourseFindMany.mockReset().mockResolvedValue([]);
     mockItemStateFindMany.mockReset().mockResolvedValue([]);
+    mockSavedPlansFindMany.mockReset().mockResolvedValue([]);
   });
 
   it("queries only the user's current courses", async () => {
@@ -98,6 +102,153 @@ describe("loadOpenWork", () => {
       score: 50,
       boundary: null,
     });
+  });
+
+  it("breaks equal-share ties by title while no plans are saved", async () => {
+    mockCourseFindMany.mockResolvedValue([
+      {
+        id: "course-1",
+        name: "Algorithms",
+        gradeSetup: {
+          categories: [{ name: "Homework", weight: 100 }],
+          assignmentMappings: [
+            { assignmentId: "hw-a", category: "Homework" },
+            { assignmentId: "hw-z", category: "Homework" },
+          ],
+          finalExamWeight: 0,
+          cutoffs: {},
+          classDetails: {},
+        },
+        assignments: [
+          assignment("hw-a", {
+            title: "Zebra",
+            dueAt: new Date("2026-10-14T17:00:00-04:00"),
+            hasDueDate: true,
+          }),
+          assignment("hw-z", {
+            title: "Aardvark",
+            dueAt: new Date("2026-10-14T17:00:00-04:00"),
+            hasDueDate: true,
+          }),
+        ],
+      },
+    ]);
+
+    const ranked = await loadOpenWork("user-1", NOW);
+
+    expect(ranked.map((entry) => [entry.title, entry.hours])).toEqual([
+      ["Aardvark", null],
+      ["Zebra", null],
+    ]);
+    expect(mockSavedPlansFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes a saved plan's total the hours and lets it reorder equal-share ties", async () => {
+    const course = {
+      id: "course-1",
+      name: "Algorithms",
+      gradeSetup: {
+        categories: [{ name: "Homework", weight: 100 }],
+        assignmentMappings: [
+          { assignmentId: "hw-a", category: "Homework" },
+          { assignmentId: "hw-z", category: "Homework" },
+        ],
+        finalExamWeight: 0,
+        cutoffs: {},
+        classDetails: {},
+      },
+      assignments: [
+        assignment("hw-a", {
+          title: "Zebra",
+          dueAt: new Date("2026-10-14T17:00:00-04:00"),
+          hasDueDate: true,
+        }),
+        assignment("hw-z", {
+          title: "Aardvark",
+          dueAt: new Date("2026-10-14T17:00:00-04:00"),
+          hasDueDate: true,
+        }),
+      ],
+    };
+    mockCourseFindMany.mockResolvedValue([course]);
+    // 90 planned minutes = 1.5 hours. Half the grade on each item: the planned
+    // one is slower to finish, so it must drop behind the unplanned twin.
+    const planHash = planInputHash({
+      title: "Aardvark",
+      description: null,
+      dueAt: new Date("2026-10-14T17:00:00-04:00"),
+      hasDueDate: true,
+      pointsPossible: 50,
+      hoursAvailable: null,
+    });
+    mockSavedPlansFindMany.mockResolvedValue([
+      { assignmentId: "hw-z", totalMinutes: 90, inputHash: planHash },
+    ]);
+
+    const ranked = await loadOpenWork("user-1", NOW);
+
+    expect(ranked.map((entry) => [entry.title, entry.hours, entry.score])).toEqual([
+      ["Zebra", null, 50],
+      ["Aardvark", 1.5, 50 / 1.5],
+    ]);
+    expect(mockSavedPlansFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a plan whose hash no longer matches the assignment", async () => {
+    mockCourseFindMany.mockResolvedValue([
+      {
+        id: "course-1",
+        name: "Algorithms",
+        gradeSetup: null,
+        assignments: [
+          assignment("hw-old", {
+            title: "Problem set",
+            dueAt: new Date("2026-10-14T17:00:00-04:00"),
+            hasDueDate: true,
+          }),
+        ],
+      },
+    ]);
+    // The plan row was made for a different description than Canvas now has,
+    // so its hours are not this assignment's plan and must be ignored.
+    mockSavedPlansFindMany.mockResolvedValue([
+      {
+        assignmentId: "hw-old",
+        totalMinutes: 120,
+        inputHash: planInputHash({
+          title: "Problem set",
+          description: "An older Canvas description",
+          dueAt: new Date("2026-10-14T17:00:00-04:00"),
+          hasDueDate: true,
+          pointsPossible: 50,
+          hoursAvailable: null,
+        }),
+      },
+    ]);
+
+    const ranked = await loadOpenWork("user-1", NOW);
+
+    expect(ranked[0]).toMatchObject({ assignmentId: "hw-old", hours: null, score: 100 });
+  });
+
+  it("logs and keeps ranking without hours when the plan query fails", async () => {
+    const couldNotRank = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockCourseFindMany.mockResolvedValue([
+      {
+        id: "course-1",
+        name: "Algorithms",
+        gradeSetup: null,
+        assignments: [assignment("hw-1", { title: "Problem set" })],
+      },
+    ]);
+    mockSavedPlansFindMany.mockRejectedValue(new Error("database down"));
+
+    const ranked = await loadOpenWork("user-1", NOW);
+
+    expect(ranked).toHaveLength(1);
+    expect(ranked[0]).toMatchObject({ assignmentId: "hw-1", hours: null, score: 100 });
+    expect(couldNotRank).toHaveBeenCalledWith("ranking: saved plan hours unavailable");
+    couldNotRank.mockRestore();
   });
 
   it("falls back to points shares when the saved setup does not validate", async () => {
@@ -625,6 +776,7 @@ describe("loadOpenWork hides done and skipped items", () => {
   beforeEach(() => {
     mockCourseFindMany.mockReset().mockResolvedValue([]);
     mockItemStateFindMany.mockReset().mockResolvedValue([]);
+    mockSavedPlansFindMany.mockReset().mockResolvedValue([]);
   });
 
   it("loads the item states in one extra query, not one per item", async () => {
