@@ -219,6 +219,16 @@ describe("buildSyllabusSetup", () => {
     ]);
   });
 
+  it.each([
+    "The lowest quiz score is dropped.",
+    "Best 5 of 6 homework assignments count.",
+    "Exam scores may be curved.",
+    "Two quizzes will be dropped.",
+    "The final exam replaces your lowest midterm.",
+  ])("leaves a rule that changes the math (%s) for the student to confirm", (rule) => {
+    expect(buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }))).toBeNull();
+  });
+
   it("gives up when a Canvas group drops scores", () => {
     expect(buildSyllabusSetup(input({ groups: [{ name: "Assignments", hasDropRules: true }] }))).toBeNull();
   });

@@ -37,6 +37,18 @@ function nameKey(text: string): string {
   return words(text).join(" ");
 }
 
+// A syllabus rule that changes how scores combine (dropping the lowest,
+// counting the best few, curving, replacing one score with another). Applying
+// weights without it would give a confidently wrong grade, so the student
+// confirms by hand. Policy text (attendance, make-ups, extra credit) only
+// becomes a note.
+const MATH_RULE =
+  /\bdrop(s|ped|ping)?\b(?![^.]*\b(percent|percentage|letter|points?)\b)|\blowest\b|\bbest\s+\d+|\btop\s+\d+\s+of\b|\bcurve[ds]?\b|\breplace[sd]?\b|\bscaled?\b/i;
+
+function changesTheMath(rule: string): boolean {
+  return MATH_RULE.test(rule);
+}
+
 // Groups Canvas makes on its own, which hold every kind of work.
 const GENERIC_GROUPS = new Set(["assignment", "imported assignment"]);
 
@@ -101,7 +113,7 @@ function categoryFor(
 // as gradingNotes for the student to account for.
 export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload | null {
   const { suggestions } = input;
-  if (input.groups.some((group) => group.hasDropRules)) {
+  if (input.groups.some((group) => group.hasDropRules) || suggestions.unsupportedRules.some(changesTheMath)) {
     return null;
   }
   if (suggestions.categories.length === 0 || suggestions.categories.some((category) => category.weight === null)) {
