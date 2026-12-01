@@ -2189,6 +2189,8 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 
 Returns the student's saved full plan for one of their current-course assignments: the plan of the last `POST` that succeeded. This route never calls the AI and never slices by tonight's hours. Ownership rules are identical to the `POST`: the assignment must belong to a current course of this student.
 
+`current` tells whether the saved plan still describes the assignment as it stands now: it is true only while the plan's stored input hash equals the hash the plan route would compute for the assignment today (the same comparison the Today ranking makes before it trusts a plan's hours). Editing the assignment's title, description, due date, or points makes `current` false; the plan is still returned in full, and the client can offer to make a new one.
+
 - **Method**: `GET`
 - **Path**: `/api/assignments/[assignmentId]/plan`
 
@@ -2203,7 +2205,7 @@ curl -i http://localhost:3000/api/assignments/assignment-id/plan \
 
 **Response**
 
-`200` — the saved full plan, always `cached: true`:
+`200` — the saved full plan, always `cached: true`, with `current` saying whether it still describes the assignment:
 
 ```json
 {
@@ -2213,7 +2215,8 @@ curl -i http://localhost:3000/api/assignments/assignment-id/plan \
     { "title": "Review the sources and submit", "minutes": 20 }
   ],
   "totalMinutes": 80,
-  "cached": true
+  "cached": true,
+  "current": true
 }
 ```
 

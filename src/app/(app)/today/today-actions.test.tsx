@@ -3,16 +3,43 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGetToday, mockMarkDone, mockUndoItem } = vi.hoisted(() => ({
+const {
+  mockGetToday,
+  mockMarkDone,
+  mockSkipItem,
+  mockUndoItem,
+  mockGetCanvasStatus,
+  mockGetCalendarFeedStatus,
+  mockGetLastSynced,
+  mockGetGradeSetupCourses,
+} = vi.hoisted(() => ({
   mockGetToday: vi.fn(),
   mockMarkDone: vi.fn(),
+  mockSkipItem: vi.fn(),
   mockUndoItem: vi.fn(),
+  mockGetCanvasStatus: vi.fn(),
+  mockGetCalendarFeedStatus: vi.fn(),
+  mockGetLastSynced: vi.fn(),
+  mockGetGradeSetupCourses: vi.fn(),
 }));
 
 vi.mock("@/lib/today-client", () => ({
   getToday: mockGetToday,
   markDone: mockMarkDone,
+  skipItem: mockSkipItem,
   undoItem: mockUndoItem,
+}));
+
+vi.mock("@/lib/canvas-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/canvas-client")>()),
+  getCanvasStatus: mockGetCanvasStatus,
+  getCalendarFeedStatus: mockGetCalendarFeedStatus,
+  getLastSynced: mockGetLastSynced,
+}));
+
+vi.mock("@/lib/grade-setup-client", () => ({
+  getGradeSetupCourses: mockGetGradeSetupCourses,
+  saveGradeSetup: vi.fn(),
 }));
 
 import type { TodayItem } from "@/lib/today-client";
@@ -136,7 +163,26 @@ beforeEach(async () => {
     },
   });
   mockMarkDone.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", status: "done" } });
+  mockSkipItem.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", status: "skipped" } });
   mockUndoItem.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", undone: true } });
+  // A token-connected, synced account with a current class, so an empty plan
+  // may claim all caught up.
+  mockGetCanvasStatus.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { connected: true, baseUrl: "https://canvas.example.edu", checkedAt: "2026-10-29T16:00:00.000Z" },
+  });
+  mockGetCalendarFeedStatus.mockReset().mockResolvedValue({ ok: true, status: 200, data: { configured: false } });
+  mockGetLastSynced.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { lastSyncedAt: "2026-10-29T19:00:00.000Z" },
+  });
+  mockGetGradeSetupCourses.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { courses: [{ id: "c1", name: "Algorithms", courseCode: "CS 101", term: "Fall 2026" }] },
+  });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -802,5 +848,310 @@ describe("marking an item done on Today", () => {
       resolveLoud(budgetPlan([item("a2", "Lab 3", 2)], 0));
     });
     expect(container.textContent).not.toContain("Couldn't refresh your list.");
+  });
+});
+
+describe("skipping an item on Today", () => {
+  it("removes the item, saves the skip with what was shown, and names the action in the undo bar", async () => {
+    mockGetToday.mockResolvedValueOnce(withoutLab3());
+    expect(titles()).toEqual(["Problem Set 4", "Lab 3", "Essay"]);
+    await click(button("Not tonight: Lab 3"));
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+    expect(mockSkipItem).toHaveBeenCalledTimes(1);
+    const [assignmentId, shown, requestId] = mockSkipItem.mock.calls[0];
+    expect(assignmentId).toBe("a2");
+    expect(shown).toEqual({ rank: 2, listGeneratedAt: GENERATED_AT });
+    expect(typeof requestId).toBe("string");
+    expect(container.textContent).toContain("“Lab 3” is off tonight's list. Back tomorrow.");
+    expect(button("Undo")).toBeTruthy();
+    // Ranks are renumbered so the list never shows a gap.
+    expect([...container.querySelectorAll("ol > li > span")].map((rank) => rank.textContent)).toEqual(["1", "2"]);
+  });
+
+  it("brings a skipped item back only after the undo saves and the list reloads", async () => {
+    let resolveUndo: (value: unknown) => void = () => {};
+    let resolveGet: (value: unknown) => void = () => {};
+    mockUndoItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveUndo = resolve;
+        }),
+    );
+    mockGetToday
+      .mockResolvedValueOnce(withoutLab3())
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveGet = resolve;
+          }),
+      );
+    await click(button("Not tonight: Lab 3"));
+    await click(button("Undo"));
+    // While the DELETE is still in flight the row must not be back on screen.
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+    await act(async () => {
+      resolveUndo({ ok: true, status: 200, data: { assignmentId: "a2", undone: true } });
+    });
+    await act(async () => {
+      resolveGet({
+        ok: true,
+        status: 200,
+        data: {
+          generatedAt: GENERATED_AT,
+          items: [item("a1", "Problem Set 4", 1), item("a2", "Lab 3", 2), item("a3", "Essay", 3)],
+          hoursFilter: null,
+        },
+      });
+    });
+    expect(titles()).toEqual(["Problem Set 4", "Lab 3", "Essay"]);
+    expect(mockUndoItem).toHaveBeenCalledWith("a2", expect.any(String));
+    expect(mockSkipItem.mock.invocationCallOrder[0]).toBeLessThan(mockUndoItem.mock.invocationCallOrder[0]);
+    expect(container.textContent).not.toContain("off tonight");
+  });
+
+  it("reloads the list and says so when the skip can't be saved", async () => {
+    mockSkipItem.mockResolvedValue({ ok: false, status: 500, error: "Something went wrong (500). Try again." });
+    await click(button("Not tonight: Lab 3"));
+    expect(titles()).toEqual(["Problem Set 4", "Lab 3", "Essay"]);
+    expect(mockGetToday).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Couldn't skip “Lab 3”. Something went wrong (500). Try again.");
+    expect(container.textContent).not.toContain("off tonight");
+    expect(container.textContent).not.toContain("Marked");
+  });
+
+  it("does not resurrect a row whose skip is still in flight when another row's done fails", async () => {
+    // Guards the mixed-action interleave: a skip and a done in quick succession
+    // must not corrupt each other's records.
+    let resolveSkip: (value: unknown) => void = () => {};
+    let failDone: () => void = () => {};
+    mockSkipItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSkip = resolve;
+        }),
+    );
+    mockMarkDone.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          failDone = () => resolve({ ok: false, status: 500, error: "Something went wrong (500). Try again." });
+        }),
+    );
+    // While the skip is in flight every GET reads Lab 3 open; after the skip
+    // saves, the GETs report the post-skip truth. The failed done's reconcile
+    // brings Problem Set 4 back but must not resurrect Lab 3.
+    mockGetToday
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: {
+          generatedAt: GENERATED_AT,
+          items: [item("a1", "Problem Set 4", 1), item("a2", "Lab 3", 2), item("a3", "Essay", 3)],
+          hoursFilter: null,
+        },
+      })
+      .mockResolvedValue(withoutLab3());
+    await click(button("Not tonight: Lab 3"));
+    await click(button("Mark Problem Set 4 done"));
+    expect(titles()).toEqual(["Essay"]);
+    await act(async () => {
+      failDone();
+    });
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+    await act(async () => {
+      resolveSkip({ ok: true, status: 200, data: { assignmentId: "a2", status: "skipped" } });
+    });
+    // The skip saved, so Lab 3 never comes back.
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+  });
+
+  it("replaces the skip's undo bar when another row is done right after, and Undo reverses only the latest", async () => {
+    // The reconciles report server truth as it changes: after the skip saves,
+    // Lab 3 stops being listed; after the done saves, Problem Set 4 too; the
+    // undo reopens Problem Set 4 only — Lab 3 stays skipped.
+    mockGetToday
+      .mockReset()
+      .mockResolvedValueOnce(withoutLab3())
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a3", "Essay", 3)], hoursFilter: null },
+      })
+      .mockResolvedValue(withoutLab3());
+    await click(button("Not tonight: Lab 3"));
+    await click(button("Mark Problem Set 4 done"));
+    // Only the latest action is undoable, and the bar says which one happened.
+    expect(container.textContent).toContain("Marked “Problem Set 4” done.");
+    expect(container.textContent).not.toContain("off tonight");
+    await click(button("Undo"));
+    // The undo reverses the done, not the skip.
+    expect(mockUndoItem).toHaveBeenCalledTimes(1);
+    expect(mockUndoItem).toHaveBeenCalledWith("a1", expect.any(String));
+    expect(mockSkipItem).toHaveBeenCalledTimes(1);
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+  });
+
+  it("keeps a skip the server answers as already done off the list, withdraws the bar, and offers no Undo", async () => {
+    // The skip route reports "done" when the item was done elsewhere: the tap
+    // changed nothing, so the row stays off (the server no longer lists it),
+    // the undo bar goes, and Undo must not DELETE the earlier done.
+    mockSkipItem.mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", status: "done" } });
+    mockGetToday.mockResolvedValueOnce(withoutLab3());
+    await click(button("Not tonight: Lab 3"));
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+    expect(mockUndoItem).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("“Lab 3” was already marked done.");
+    expect(container.textContent).not.toContain("off tonight");
+    expect(container.textContent).not.toContain("Marked");
+  });
+
+  it("does not undo a skip the server answers as already done, even when Undo was clicked before the response", async () => {
+    let resolveSkip: (value: unknown) => void = () => {};
+    mockSkipItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSkip = resolve;
+        }),
+    );
+    mockGetToday.mockResolvedValue(withoutLab3());
+    await click(button("Not tonight: Lab 3"));
+    // Undo is clicked while the skip is still in flight.
+    await click(button("Undo"));
+    expect(mockUndoItem).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveSkip({ ok: true, status: 200, data: { assignmentId: "a2", status: "done" } });
+    });
+    // The answer "done" makes the await settle without a DELETE and without a
+    // failure; the row stays off and the neutral line explains why.
+    expect(mockUndoItem).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("“Lab 3” was already marked done.");
+    expect(container.textContent).not.toContain("off tonight");
+    expect(titles()).toEqual(["Problem Set 4", "Essay"]);
+  });
+
+  it("says the skipped items are off tonight's list when skipping leaves the list empty, and Undo brings the last one back", async () => {
+    mockGetToday
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [], hoursFilter: null },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      });
+    await remount();
+    await click(button("Not tonight: Lab 3"));
+    // Not "all caught up": the list is empty because of tonight's skip.
+    expect(container.textContent).toContain("You're all set for tonight");
+    expect(container.textContent).toContain("“Lab 3” is off tonight's list. Back tomorrow.");
+    expect(container.textContent).not.toContain("all caught up");
+    expect(container.textContent).not.toContain("no open items");
+    await click(button("Undo"));
+    // The undo of the last skipped item returns to the list.
+    expect(titles()).toEqual(["Lab 3"]);
+    expect(container.textContent).not.toContain("all set for tonight");
+  });
+
+  it("stops counting a skipped item once a reload lists it again, so a later done shows all caught up", async () => {
+    // Past New York midnight: the skip expired and the GET lists Lab 3 again,
+    // so it is no longer off tonight's list; marking it done then leaves an
+    // empty list that may claim all caught up.
+    mockGetToday
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [], hoursFilter: null },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [], hoursFilter: null },
+      });
+    await remount();
+    await click(button("Not tonight: Lab 3"));
+    expect(container.textContent).toContain("You're all set for tonight");
+    // A later reload lists the item again.
+    await submitHours("");
+    expect(titles()).toEqual(["Lab 3"]);
+    expect(container.textContent).not.toContain("all set for tonight");
+    await click(button("Mark Lab 3 done"));
+    expect(container.textContent).toContain("all caught up");
+    expect(container.textContent).toContain("no open items");
+    expect(container.textContent).not.toContain("all set for tonight");
+  });
+
+  it("still says You're all caught up when a done leaves the list empty", async () => {
+    mockGetToday
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [], hoursFilter: null },
+      });
+    await remount();
+    await click(button("Mark Lab 3 done"));
+    expect(container.textContent).toContain("all caught up");
+    expect(container.textContent).toContain("no open items");
+    expect(container.textContent).not.toContain("all set for tonight");
+    expect(container.textContent).not.toContain("off tonight");
+  });
+
+  it("does not refetch the caught-up facts when a quiet reload stays empty", async () => {
+    // The last item is done: the caught-up panel mounts and reads its facts
+    // once. An undo that fails reconciles quietly and stays empty, so the
+    // panel is never unmounted and must not read the facts again.
+    mockGetToday
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [], hoursFilter: null },
+      });
+    mockUndoItem.mockResolvedValue({ ok: false, status: 500, error: "Something went wrong (500). Try again." });
+    await remount();
+    await click(button("Mark Lab 3 done"));
+    expect(container.textContent).toContain("all caught up");
+    expect(mockGetCanvasStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetCalendarFeedStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetLastSynced).toHaveBeenCalledTimes(1);
+    expect(mockGetGradeSetupCourses).toHaveBeenCalledTimes(1);
+
+    await click(button("Undo"));
+    // The quiet reload landed empty: the panel is still up with its facts, and
+    // no new fact requests ran.
+    expect(container.textContent).toContain("all caught up");
+    expect(mockGetCanvasStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetCalendarFeedStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetLastSynced).toHaveBeenCalledTimes(1);
+    expect(mockGetGradeSetupCourses).toHaveBeenCalledTimes(1);
+    expect(mockGetToday).toHaveBeenCalledTimes(3);
   });
 });

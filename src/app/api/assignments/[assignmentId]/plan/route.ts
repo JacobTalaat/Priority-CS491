@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { PLAN_MAX_HOURS, PLAN_MIN_HOURS } from "@/lib/plan-steps";
-import { getOrCreatePlan, getSavedPlan } from "@/lib/plan-cache";
+import { getOrCreatePlan, getSavedPlan, planInputHash } from "@/lib/plan-cache";
+import { NO_PLAN_ERROR } from "@/lib/plan-messages";
 import { DAILY_LIMITS, dailyLimitMessage, dailyUseClaim } from "@/lib/ai-daily-limit";
 import { prisma } from "@/lib/prisma";
 import type { PlanInput, PlanStep } from "@/lib/plan-steps";
@@ -144,11 +145,24 @@ export async function GET(request: Request, context: RouteContext) {
 
   const saved = await getSavedPlan(user.id, assignmentId);
   if (!saved) {
-    return NextResponse.json({ error: "No plan yet." }, { status: 404 });
+    return NextResponse.json({ error: NO_PLAN_ERROR }, { status: 404 });
   }
+  // The same comparison the ranking makes: the saved plan is only current
+  // while its hash still matches the assignment as it stands now.
+  const current =
+    saved.inputHash ===
+    planInputHash({
+      title: assignment.title,
+      description: assignment.description,
+      dueAt: assignment.dueAt,
+      hasDueDate: assignment.hasDueDate,
+      pointsPossible: assignment.pointsPossible,
+      hoursAvailable: null,
+    });
   return NextResponse.json({
     steps: saved.steps,
     totalMinutes: saved.totalMinutes,
     cached: true,
+    current,
   });
 }

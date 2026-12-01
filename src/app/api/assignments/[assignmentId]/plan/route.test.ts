@@ -46,6 +46,7 @@ vi.mock("@/lib/plan-steps", async (importOriginal) => {
   return { ...actual, planAssignment: mockPlanAssignment };
 });
 
+import { planInputHash } from "@/lib/plan-cache";
 import { GET, POST } from "./route";
 
 const ASSIGNMENT_ROW = {
@@ -61,6 +62,16 @@ const STEPS = [
   { title: "Draft the outline", minutes: 45 },
   { title: "Review and submit", minutes: 20 },
 ];
+
+// The hash the route's GET compares against, for the assignment as it stands.
+const ASSIGNMENT_HASH = planInputHash({
+  title: "Project proposal",
+  description: "Write two pages on your topic and cite sources.",
+  dueAt: new Date("2026-10-19T03:59:00Z"),
+  hasDueDate: true,
+  pointsPossible: 100,
+  hoursAvailable: null,
+});
 
 function authUserRow() {
   return { id: "user-1", email: "student@example.com" };
@@ -514,6 +525,41 @@ describe("GET /api/assignments/[assignmentId]/plan", () => {
       steps: STEPS,
       totalMinutes: 80,
       cached: true,
+      current: false,
+    });
+  });
+
+  it("reports the saved plan as current while its hash still matches the assignment", async () => {
+    store.row = {
+      assignmentId: "assignment-1",
+      userId: "user-1",
+      steps: STEPS,
+      totalMinutes: 80,
+      inputHash: ASSIGNMENT_HASH,
+    };
+    const response = await GET(getRequest(), context);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.current).toBe(true);
+    expect(body.steps).toEqual(STEPS);
+  });
+
+  it("reports the saved plan as not current once the assignment changed", async () => {
+    store.row = {
+      assignmentId: "assignment-1",
+      userId: "user-1",
+      steps: STEPS,
+      totalMinutes: 80,
+      inputHash: ASSIGNMENT_HASH,
+    };
+    mockAssignmentFindFirst.mockResolvedValue({ ...ASSIGNMENT_ROW, pointsPossible: 101 });
+    const response = await GET(getRequest(), context);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      steps: STEPS,
+      totalMinutes: 80,
+      cached: true,
+      current: false,
     });
   });
 
