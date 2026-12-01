@@ -2710,6 +2710,103 @@ The `hours` each item carries come from its saved plan's `totalMinutes` (see `PO
 
 ---
 
+### `GET /api/today/spread`
+
+Packs the saved plan steps of the student's open work into the evenings left before each item is due, so a student can see tonight and the following nights laid out at once. It reads the same open work as `GET /api/today` (done, handed-in, excused, and skipped-tonight items are already excluded by the same loader) and the same saved plans, and only answers with a layout: it never calls the AI and writes nothing, so spreading the work can never change it.
+
+- **Method**: `GET`
+- **Path**: `/api/today/spread`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+Query parameter `hours=N` is required: the time budget for each evening, a number from 0.5 to 12. Anything else — a missing value, a non-number, a value outside the range, or `hours` given more than once — is rejected with `400`, with the same message the `GET /api/today` hours filter uses.
+
+```bash
+curl -i "http://localhost:3000/api/today/spread?hours=2" \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the packed evenings:
+
+```json
+{
+  "generatedAt": "2026-10-14T16:30:00.000Z",
+  "today": "2026-10-14",
+  "evenings": [
+    {
+      "day": "2026-10-14",
+      "minutes": 30,
+      "steps": [
+        {
+          "assignmentId": "assignment-id-1",
+          "title": "Problem set",
+          "course": "Algorithms",
+          "stepTitle": "Read the brief",
+          "minutes": 30,
+          "overBudget": false
+        }
+      ]
+    }
+  ],
+  "overflow": [
+    {
+      "assignmentId": "assignment-id-2",
+      "title": "Quiz",
+      "course": "Algorithms",
+      "stepTitle": "Review every chapter",
+      "minutes": 300,
+      "overBudget": true,
+      "dueDay": "2026-10-15",
+      "reason": "before-due"
+    }
+  ],
+  "unplanned": [
+    { "assignmentId": "assignment-id-3", "title": "Essay", "dueDay": "2026-10-16" }
+  ]
+}
+```
+
+How the packing works:
+
+- Evenings run from today through 14 calendar days ahead, inclusive — 15 evenings — in America/New_York, each with the `hours` budget in minutes, rounded down to whole minutes (0.509 hours is a 30-minute evening, never 31). Calendar days, not 24-hour blocks, so a DST shift never moves an evening.
+- An evening is after a morning deadline: an item whose due time is before 18:00 in New York must be finished the evening before its due day, so its last usable evening is the day before the due day. An item due today before 18:00 that is not yet overdue has no usable evening at all, so all of its steps go to `overflow`. Overdue items count as due today: tonight is their last evening.
+- Items are packed by their last usable evening, earliest first (by the real, unclamped day, so work due far ahead sorts behind nearer work even though both clamp to the window's last evening), then in the ranked order `GET /api/today` produces. Overdue items sort within today; items with no due date sort after every dated one and may use any evening in the window.
+- Only a saved plan whose hash still matches the assignment (the same comparison the ranking's `hours` use) contributes steps. An item without a current plan is listed in `unplanned`, never spread on a stale plan.
+- Steps stay in order and are never split. Each goes to the earliest evening with room on or before its item's last usable evening, and an item's steps only ever move forward in time: each lands on the same evening as, or a later evening than, the item's previous step. Once one step of an item cannot be placed, every later step of that item overflows with it.
+- A step longer than the whole evening budget takes an otherwise empty evening by itself and is flagged `overBudget: true`.
+- Steps that cannot be placed land in `overflow`; nothing is silently dropped and nothing is ever placed after its last usable evening.
+
+Field meanings:
+
+- `today` — today's New York day, `YYYY-MM-DD`; the evenings are counted from it.
+- `evenings` — every evening that received steps, in day order (tonight first when it has any), each with its `day`, the total `minutes` placed, and the `steps`. Steps carry the assignment's `assignmentId`, `title` and `course`, the step's `stepTitle` and `minutes`, and `overBudget`.
+- `overflow` — the steps that could not be placed, with the item's real `dueDay` (`null` for undated work) and a `reason`: `before-due` when the item's last usable evening sits inside the window (or before it — work due this morning already missed tonight), `window` when the item is undated or due past the next two weeks. Clients show the first as "Didn't fit this schedule before it's due" and the second as "Didn't fit this schedule in the next 15 days", with the note that a different order or more time per evening may fit more — the packing is greedy, so the headings must not claim the work itself is impossible.
+- `unplanned` — the open items that have no current plan, in the same last-usable-evening-then-rank order as the packing, by `title`. They have no steps to spread until a plan is made.
+
+An empty result reads as "nothing to spread": `evenings`, `overflow` and `unplanned` are all empty when the student has no open work.
+
+`400` — `hours` is missing, not a number between 0.5 and 12, or given more than once:
+
+```json
+{
+  "error": "Hours filter must be a number between 0.5 and 12."
+}
+```
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+---
+
 ### `POST /api/today/items/[assignmentId]/done`
 
 Marks one to-do item done: it disappears from `GET /api/today` immediately and stays gone until it is undone — even if Canvas has no grade for it yet. The assignment must belong to one of the student's CURRENT courses, or the route answers `404`. Every call also appends one record to the tap event log (`done`), which the ranking study later reads; the record keeps the item's course id and Canvas id, so it stays identifiable even after a sync removes the assignment row itself.

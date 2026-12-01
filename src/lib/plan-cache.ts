@@ -45,6 +45,10 @@ export type SavedPlan = {
 export type SavedPlanHours = {
   totalMinutes: number;
   inputHash: string;
+  // The stored steps when they still parse inside the plan bounds, else null:
+  // the ranking bills the total while the hash matches, but only intact steps
+  // can be spread across evenings.
+  steps: PlanStepList | null;
 };
 
 // sha256 over one canonical JSON blob of the cache version plus every input
@@ -191,16 +195,23 @@ async function buildPlan(
 }
 
 // The total the plan predicts is the hours the ranking divides each item's
-// share by. One query for all of the student's plans; a row is only a valid
-// estimate while its hash still matches the assignment, which the loader
-// checks against its own input hash. Items without a matching plan stay
-// absent or untrusted in the map.
+// share by, and the steps are what "Spread it out" packs into evenings. One
+// query for all of the student's plans; a row is only a valid estimate while
+// its hash still matches the assignment, which the loader checks against its
+// own input hash. Items without a matching plan stay absent or untrusted in
+// the map, and a steps blob that no longer parses keeps the estimate but
+// carries no steps.
 export async function savedPlanHours(userId: string): Promise<Map<string, SavedPlanHours>> {
   const rows = await prisma.assignmentPlan.findMany({
     where: { userId },
-    select: { assignmentId: true, totalMinutes: true, inputHash: true },
+    select: { assignmentId: true, totalMinutes: true, inputHash: true, steps: true },
   });
-  return new Map(rows.map((row) => [row.assignmentId, { totalMinutes: row.totalMinutes, inputHash: row.inputHash }]));
+  return new Map(
+    rows.map((row) => [
+      row.assignmentId,
+      { totalMinutes: row.totalMinutes, inputHash: row.inputHash, steps: parseSavedSteps(row.steps, row.totalMinutes) },
+    ]),
+  );
 }
 
 export async function getSavedPlan(userId: string, assignmentId: string): Promise<SavedPlan | null> {

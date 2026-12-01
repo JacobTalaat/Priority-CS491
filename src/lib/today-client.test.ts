@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getToday, markDone, skipItem, undoItem } from "./today-client";
+import { getSpread, getToday, markDone, skipItem, undoItem } from "./today-client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -90,5 +90,14 @@ describe("today list client", () => {
         }),
       }),
     );
+  });
+
+  it("requests the spread with the evening budget it was given", async () => {
+    const { fetchMock, requests } = stubFetch();
+
+    await getSpread(1.5);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(requests[0]).toBe("/api/today/spread?hours=1.5");
   });
 });

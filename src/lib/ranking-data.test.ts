@@ -96,6 +96,7 @@ describe("loadOpenWork", () => {
       dueAt: new Date("2026-10-14T17:00:00-04:00"),
       share: 50,
       hours: null,
+      planSteps: null,
       graded: false,
       dueDay: "2026-10-14",
       overdue: false,
@@ -182,7 +183,16 @@ describe("loadOpenWork", () => {
       hoursAvailable: null,
     });
     mockSavedPlansFindMany.mockResolvedValue([
-      { assignmentId: "hw-z", totalMinutes: 90, inputHash: planHash },
+      {
+        assignmentId: "hw-z",
+        totalMinutes: 90,
+        inputHash: planHash,
+        steps: [
+          { title: "Skim the brief", minutes: 20 },
+          { title: "Draft the outline", minutes: 50 },
+          { title: "Review and submit", minutes: 20 },
+        ],
+      },
     ]);
 
     const ranked = await loadOpenWork("user-1", NOW);
@@ -191,7 +201,17 @@ describe("loadOpenWork", () => {
       ["Zebra", null, 50],
       ["Aardvark", 1.5, 50 / 1.5],
     ]);
+    expect(ranked[0].planSteps).toBeNull();
+    expect(ranked[1].planSteps).toEqual([
+      { title: "Skim the brief", minutes: 20 },
+      { title: "Draft the outline", minutes: 50 },
+      { title: "Review and submit", minutes: 20 },
+    ]);
     expect(mockSavedPlansFindMany).toHaveBeenCalledTimes(1);
+    expect(mockSavedPlansFindMany).toHaveBeenCalledWith({
+      where: { userId: "user-1" },
+      select: { assignmentId: true, totalMinutes: true, inputHash: true, steps: true },
+    });
   });
 
   it("ignores a plan whose hash no longer matches the assignment", async () => {
@@ -228,7 +248,37 @@ describe("loadOpenWork", () => {
 
     const ranked = await loadOpenWork("user-1", NOW);
 
-    expect(ranked[0]).toMatchObject({ assignmentId: "hw-old", hours: null, score: 100 });
+    expect(ranked[0]).toMatchObject({ assignmentId: "hw-old", hours: null, score: 100, planSteps: null });
+  });
+
+  it("keeps a matching plan's hours but carries no steps when the steps blob is broken", async () => {
+    mockCourseFindMany.mockResolvedValue([
+      {
+        id: "course-1",
+        name: "Algorithms",
+        gradeSetup: null,
+        assignments: [assignment("hw-1", { title: "Problem set" })],
+      },
+    ]);
+    mockSavedPlansFindMany.mockResolvedValue([
+      {
+        assignmentId: "hw-1",
+        totalMinutes: 120,
+        inputHash: planInputHash({
+          title: "Problem set",
+          description: null,
+          dueAt: null,
+          hasDueDate: false,
+          pointsPossible: 50,
+          hoursAvailable: null,
+        }),
+        steps: [{ title: "Only one step", minutes: 120 }],
+      },
+    ]);
+
+    const ranked = await loadOpenWork("user-1", NOW);
+
+    expect(ranked[0]).toMatchObject({ hours: 2, planSteps: null });
   });
 
   it("logs and keeps ranking without hours when the plan query fails", async () => {
@@ -754,7 +804,9 @@ describe("loadOpenWork", () => {
       NOW,
     );
     const withoutFlags = (entry: RankedItem): Record<string, unknown> =>
-      Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "boundary" && key !== "htmlUrl"));
+      Object.fromEntries(
+        Object.entries(entry).filter(([key]) => key !== "boundary" && key !== "htmlUrl" && key !== "planSteps"),
+      );
     expect(ranked.map(withoutFlags)).toEqual(plain.map(withoutFlags));
     expect(ranked.map((entry) => entry.boundary)).toEqual([
       { letter: "A-", cutoff: 89, direction: "at-risk", distance: 0 },
