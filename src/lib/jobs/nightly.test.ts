@@ -491,8 +491,12 @@ describe("runNightlyTick", () => {
     expect(mockDeliveryDeleteMany).not.toHaveBeenCalled();
     expect(deliveries).toHaveLength(1);
 
+    mockDeliveryFindMany.mockImplementation(async () =>
+      deliveries.map((row) => delivery(row.userId, row.day)),
+    );
     mockSendToUser.mockClear();
-    await runNightlyTick(clock);
+    const second = await runNightlyTick(clock);
+    expect(second.due).toBe(0);
     expect(mockSendToUser).not.toHaveBeenCalled();
   });
 
