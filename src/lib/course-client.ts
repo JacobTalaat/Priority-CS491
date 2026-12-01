@@ -2,6 +2,7 @@ import type { LetterTier } from "./letter-grade";
 import { apiRequest } from "./api-client";
 import { getToken } from "./session";
 import type { FinalExamResult } from "./final-exam-solver";
+import type { RemainingWorkResult } from "./remaining-work-solver";
 import type { CategoryBreakdown } from "./grade-engine";
 import type { AssignmentShare } from "./grade-share";
 import type { WeightedGradeResult } from "./weighted-grade";
@@ -58,6 +59,9 @@ export type CourseGradeResponse = {
   letterTier?: LetterTier | null;
   breakdown: CategoryBreakdown[];
   finalExam: FinalExamResult;
+  // The average needed on everything still ungraded for each letter. See
+  // RemainingWorkResult for the shapes.
+  remainingWork: RemainingWorkResult;
   shares: AssignmentShare[];
 };
 

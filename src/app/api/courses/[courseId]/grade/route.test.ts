@@ -39,6 +39,7 @@ const EXPECTED_SELECT = {
   assignments: {
     select: {
       id: true,
+      title: true,
       pointsPossible: true,
       grade: { select: { score: true, excused: true } },
     },
@@ -125,6 +126,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
         { category: "Exams", weight: 60, percentage: 80, pointsEarned: 120, pointsPossible: 150, gradedCount: 1, ungradedCount: 0 },
       ],
       finalExam: { status: "no-final" },
+      remainingWork: { status: "no-remaining" },
       shares: [
         { assignmentId: "hw-1", share: 20, category: "Homework" },
         { assignmentId: "hw-2", share: 20, category: "Homework" },
@@ -209,6 +211,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
       progress: null,
       breakdown: [],
       finalExam: { status: "no-final" },
+      remainingWork: { status: "no-remaining" },
       shares: [
         { assignmentId: "hw-1", share: 25, category: null },
         { assignmentId: "proj-1", share: 75, category: null },
@@ -267,6 +270,19 @@ describe("GET /api/courses/[courseId]/grade", () => {
         { category: "Exams", weight: 60, percentage: null, pointsEarned: 0, pointsPossible: 0, gradedCount: 0, ungradedCount: 1 },
       ],
       finalExam: { status: "no-final" },
+      // Nothing is graded yet, but the average on what's left is still
+      // answerable: the exams sit at 0% before anything is graded and a
+      // perfect average reaches 100.
+      remainingWork: {
+        status: "solved",
+        results: [
+          { letter: "A", status: "needed", percent: 90 },
+          { letter: "B", status: "needed", percent: 80 },
+        ],
+        count: 2,
+        singleTitle: null,
+        missingCategories: [],
+      },
       // hw-2 is mapped but has no assignment row, so hw-1 carries all of Homework's 40.
       shares: [
         { assignmentId: "hw-1", share: 40, category: "Homework" },
@@ -320,6 +336,8 @@ describe("GET /api/courses/[courseId]/grade", () => {
     // The rule would be invisible to the points math, so even a paper share is
     // refused; the category label survives.
     expect(body.shares).toEqual([{ assignmentId: "hw-1", share: null, category: "Quizzes" }]);
+    // The remaining-work average is refused the same way, no number included.
+    expect(body.remainingWork).toEqual({ status: "unsupported", reason: "unsupported-rule" });
   });
 
   it("reports null shares for a weighted course whose setup carries a rule", async () => {
@@ -335,6 +353,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
     const body = await (await GET(request(), context)).json();
 
     expect(body.grade).toEqual({ status: "unsupported", reason: "unsupported-rule" });
+    expect(body.remainingWork).toEqual({ status: "unsupported", reason: "unsupported-rule" });
     expect(body.shares).toEqual([
       { assignmentId: "hw-1", share: null, category: "Homework" },
       { assignmentId: "hw-2", share: null, category: "Homework" },
@@ -503,6 +522,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
       progress: null,
       breakdown: [],
       finalExam: { status: "no-final" },
+      remainingWork: { status: "no-remaining" },
       shares: [
         { assignmentId: "hw-1", share: 25, category: null },
         { assignmentId: "hw-2", share: 75, category: null },
@@ -569,6 +589,9 @@ describe("GET /api/courses/[courseId]/grade", () => {
     const body = await response.json();
 
     expect(body.finalExam).toEqual({ status: "final-not-counted" });
+    // The final's 60 points of weight are assigned to no assignment after
+    // normalizing, so an average on the rest would be invented too.
+    expect(body.remainingWork).toEqual({ status: "unsupported", reason: "unassigned-weight" });
   });
 
   it("solves for a final whose weight is folded into its own category", async () => {
@@ -640,6 +663,128 @@ describe("GET /api/courses/[courseId]/grade", () => {
 
     expect(response.status).toBe(200);
     expect(body.finalExam).toEqual({ status: "already-graded" });
+  });
+
+  it("prices the average needed on everything left for each letter, D included", async () => {
+    mockCourseFindFirst.mockResolvedValue(
+      courseRow({
+        gradeSetup: {
+          categories: [
+            { name: "Homework", weight: 40 },
+            { name: "Exams", weight: 60 },
+          ],
+          assignmentMappings: [
+            { assignmentId: "hw-1", category: "Homework" },
+            { assignmentId: "exam-1", category: "Exams" },
+            { assignmentId: "exam-2", category: "Exams" },
+          ],
+          finalExamWeight: 0,
+          cutoffs: { A: 91, B: 82, D: 64 },
+          classDetails: {},
+          confirmedAt: new Date("2026-10-11T18:30:00.000Z"),
+        },
+        assignments: [
+          { id: "hw-1", title: "Homework 1", pointsPossible: 50, grade: { score: 45 } },
+          { id: "exam-1", title: "Midterm 1", pointsPossible: 100, grade: null },
+          { id: "exam-2", title: "Midterm 2", pointsPossible: 100, grade: { score: null, excused: false } },
+        ],
+      }),
+    );
+
+    const response = await GET(request(), context);
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    // Homework sits at 90% (worth 40% of the course), and the two ungraded
+    // exams carry the other 60%, so the grade is 36 + 60p: an A=91 needs a
+    // 91.7% average on what's left, a B=82 76.7%, and a D=64 46.7%.
+    expect(body.remainingWork).toEqual({
+      status: "solved",
+      results: [
+        { letter: "A", status: "needed", percent: 91.7 },
+        { letter: "B", status: "needed", percent: 76.7 },
+        { letter: "D", status: "needed", percent: 46.7 },
+      ],
+      count: 2,
+      singleTitle: null,
+      missingCategories: [],
+    });
+  });
+
+  it("counts a category with no posted work in the remaining-work average as a synthetic stand-in", async () => {
+    mockCourseFindFirst.mockResolvedValue(
+      courseRow({
+        gradeSetup: {
+          categories: [
+            { name: "Homework", weight: 60 },
+            { name: "Final", weight: 40 },
+          ],
+          assignmentMappings: [
+            { assignmentId: "hw-1", category: "Homework" },
+            { assignmentId: "hw-2", category: "Homework" },
+          ],
+          finalExamWeight: 0,
+          cutoffs: { A: 90, B: 30 },
+          classDetails: {},
+          confirmedAt: new Date("2026-10-11T18:30:00.000Z"),
+        },
+        assignments: [
+          { id: "hw-1", title: "Homework 1", pointsPossible: 100, grade: { score: 100 } },
+          { id: "hw-2", title: "Homework 2", pointsPossible: 100, grade: null },
+        ],
+      }),
+    );
+
+    const response = await GET(request(), context);
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    // The engines renormalize over graded categories, so without a stand-in
+    // the final's 40% of weight would silently vanish and the answer would be
+    // 80% for an A. The honest grade is 30 + 70p: an A needs 85.8%.
+    expect(body.remainingWork).toEqual({
+      status: "solved",
+      results: [
+        { letter: "A", status: "needed", percent: 85.8 },
+        { letter: "B", status: "secured" },
+      ],
+      count: 1,
+      singleTitle: "Homework 2",
+      missingCategories: ["Final"],
+    });
+  });
+
+  it("refuses the remaining-work average when a confirmed setup holds a weight no assignment owns", async () => {
+    // No category carries weight, so the points engine still grades the
+    // course — but the 100 points of weight parked in finalExamWeight with no
+    // final picked belong to no assignment, and no average can account for
+    // them, so the remaining-work question is refused without a number.
+    mockCourseFindFirst.mockResolvedValue(
+      courseRow({
+        gradeSetup: {
+          ...setupRow,
+          categories: [{ name: "Homework", weight: 0 }],
+          assignmentMappings: [
+            { assignmentId: "hw-1", category: "Homework" },
+            { assignmentId: "quiz-1", category: "Homework" },
+          ],
+          finalExamWeight: 100,
+          cutoffs: { B: 62, D: 45 },
+        },
+        assignments: [
+          { id: "hw-1", title: "Homework 1", pointsPossible: 30, grade: { score: 15 } },
+          { id: "quiz-1", title: "Quiz 1", pointsPossible: 20, grade: null },
+        ],
+      }),
+    );
+
+    const response = await GET(request(), context);
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.engine).toBe("points");
+    expect(body.grade).toEqual({ status: "calculated", percentage: 50 });
+    expect(body.remainingWork).toEqual({ status: "unsupported", reason: "unassigned-weight" });
   });
 
   it("does not return another user's or a non-current course", async () => {

@@ -84,6 +84,16 @@ function whatIfSection(html: string): string {
   return html.slice(start, end);
 }
 
+// The Remaining work section's markup, so assertions read only what it rendered.
+function remainingSection(html: string): string {
+  const start = html.indexOf('aria-labelledby="class-remaining"');
+  const end = html.indexOf('aria-labelledby="class-what-if"');
+  if (start === -1 || end === -1) {
+    throw new Error("No Remaining work section in the markup");
+  }
+  return html.slice(start, end);
+}
+
 const details: CourseDetailsResponse = {
   course: { id: "c1", name: "Algorithms", courseCode: "CS 341", term: "Fall 2026", termEndsAt: null },
   details: {
@@ -130,6 +140,13 @@ const weightedGrade: CourseGradeResponse = {
     { category: "Exams", weight: 60, percentage: null, pointsEarned: 0, pointsPossible: 0, gradedCount: 0, ungradedCount: 1 },
   ],
   finalExam: { status: "no-final" },
+  remainingWork: {
+    status: "solved",
+    results: [{ letter: "B", status: "needed", percent: 80 }],
+    count: 1,
+    singleTitle: "Midterm",
+    missingCategories: [],
+  },
   shares: [
     { assignmentId: "hw-1", share: 40, category: "Homework" },
     { assignmentId: "exam-1", share: 60, category: "Exams" },
@@ -254,6 +271,183 @@ describe("ClassPageView", () => {
   it("leaves the final exam section out when the grade can't load", () => {
     const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: false, message: "Boom" }} />);
     expect(html).not.toContain(">Final exam</h2>");
+  });
+
+  it("sits the Remaining work section between Final exam and What if", () => {
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: weightedGrade }} />);
+    const finalAt = html.indexOf('aria-labelledby="class-final"');
+    const remainingAt = html.indexOf('aria-labelledby="class-remaining"');
+    const whatIfAt = html.indexOf('aria-labelledby="class-what-if"');
+    expect(finalAt).toBeGreaterThanOrEqual(0);
+    expect(remainingAt).toBeGreaterThan(finalAt);
+    expect(whatIfAt).toBeGreaterThan(remainingAt);
+  });
+
+  it("prices the average needed on the rest for each letter, with the count and the assumptions", () => {
+    const remaining: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: {
+        status: "solved",
+        results: [
+          { letter: "A", status: "needed", percent: 91.7 },
+          { letter: "B", status: "needed", percent: 76.7 },
+        ],
+        count: 2,
+        singleTitle: null,
+        missingCategories: [],
+      },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: remaining }} />);
+    expect(html).toMatch(/<h2[^>]*>Remaining work<\/h2>/);
+    expect(html).toContain('aria-label="Average you need on the rest"');
+    expect(html).toContain("You need to average 91.7% on the rest for an A.");
+    expect(html).toContain("Need 76.7%");
+    expect(html).toContain("2 ungraded assignments left.");
+    expect(html).toContain(
+      "Assumes the same average on everything left; assignments not posted yet inside a posted category aren&#x27;t counted; extra credit is left out.",
+    );
+  });
+
+  it("names the only assignment left instead of a count", () => {
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: weightedGrade }} />);
+    expect(html).toContain("Midterm is the only ungraded assignment left.");
+    expect(html).not.toContain("1 ungraded assignments");
+  });
+
+  it("says a missing category is counted at the same average", () => {
+    const missing: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: {
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 85.8 }],
+        count: 1,
+        singleTitle: "Homework 2",
+        missingCategories: ["Final", "Labs"],
+      },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: missing }} />);
+    const section = remainingSection(html).replace(/&#x27;/g, "'");
+    expect(section).toContain("Final and Labs aren't in Canvas yet; they're counted at the same average.");
+    expect(section).toContain("Homework 2 is the only ungraded assignment left.");
+  });
+
+  it("says nothing ungraded is in Canvas when only missing categories remain", () => {
+    const onlyMissing: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: {
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 75 }],
+        count: 0,
+        singleTitle: null,
+        missingCategories: ["Final"],
+      },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: onlyMissing }} />);
+    const section = remainingSection(html).replace(/&#x27;/g, "'");
+    expect(section).toContain("No ungraded assignments are in Canvas yet.");
+    expect(section).toContain("Final isn't in Canvas yet; it's counted at the same average.");
+    expect(section).not.toContain("0 ungraded assignments");
+  });
+
+  it("shows the Secured so far badge for a letter a 0 average keeps", () => {
+    const secured: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: {
+        status: "solved",
+        results: [{ letter: "C", status: "secured" }],
+        count: 1,
+        singleTitle: "Midterm",
+        missingCategories: [],
+      },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: secured }} />);
+    expect(html).toContain("You keep a C even with a 0 average on everything left so far.");
+    expect(html).toContain("Secured so far");
+    expect(html).not.toContain(">Secured<");
+  });
+
+  it("warns when an A is out of reach on the remaining work", () => {
+    const outOfReach: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: {
+        status: "solved",
+        results: [
+          { letter: "A", status: "out-of-reach", best: 86.4 },
+          { letter: "B", status: "needed", percent: 55 },
+        ],
+        count: 2,
+        singleTitle: null,
+        missingCategories: [],
+      },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: outOfReach }} />);
+    const section = remainingSection(html);
+    expect(section).toContain("An A is out of reach: a perfect average on the rest brings you to 86.4%.");
+    expect(section).toContain("You need to average 55% on the rest for a B.");
+    expect(section).toContain("Out of reach");
+  });
+
+  it("points at the grade setup when no letter cutoffs are set for the remaining work", () => {
+    const noCutoffs: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: { status: "no-cutoffs" },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: noCutoffs }} />);
+    const section = remainingSection(html);
+    expect(section).toContain("No letter grades are set up for this class, so there is nothing to aim for yet.");
+    expect(section).toMatch(/href="\/weights\?course=c1"[^>]*>Open the grade setup<\/a>/);
+  });
+
+  it("points at the grade setup when a weight belongs to no assignment", () => {
+    const unassigned: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: { status: "unsupported", reason: "unassigned-weight" },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: unassigned }} />);
+    const section = remainingSection(html).replace(/&#x27;/g, "'");
+    expect(section).toContain(
+      "Part of your grade's weight isn't assigned to any assignment in your grade setup yet",
+    );
+    expect(section).toMatch(/href="\/weights\?course=c1"[^>]*>Open the grade setup<\/a>/);
+  });
+
+  it("offers no setup link for a rule the engines cannot apply", () => {
+    const ruled: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: { status: "unsupported", reason: "unsupported-rule" },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: ruled }} />);
+    const section = remainingSection(html);
+    expect(section).toContain("This class has a grading rule");
+    expect(section).not.toContain("Open the grade setup");
+  });
+
+  it("says the remaining work is already fully graded when nothing is left", () => {
+    const noRemaining: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: { status: "no-remaining" },
+    };
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: noRemaining }} />);
+    expect(remainingSection(html)).toContain(
+      "Every assignment that counts toward your grade already has a grade, so there is nothing left to average.",
+    );
+  });
+
+  it("says nothing has been imported for the remaining work when the class has no assignments", () => {
+    const html = renderToStaticMarkup(
+      <ClassPageView details={{ ...details, assignments: [] }} grade={{ ok: true, data: weightedGrade }} />,
+    );
+    expect(remainingSection(html)).toContain("No assignments imported for this class yet.");
+  });
+
+  it("goes quiet like the other grade figures while grades are hidden", () => {
+    mockUseShowGrades.mockReturnValue([false, () => {}]);
+    const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: weightedGrade }} />);
+    expect(html).toMatch(/<h2[^>]*>Remaining work<\/h2>/);
+    const section = remainingSection(html);
+    expect(section).toContain("Grade hidden");
+    expect(section).not.toContain("average");
+    expect(section).not.toContain("80%");
   });
 
   it("shows the letter next to the overall percentage when the grade carries one", () => {

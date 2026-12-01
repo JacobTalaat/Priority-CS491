@@ -176,9 +176,11 @@ export function countsTowardGrade(choice: GradeEngineChoice, assignment: GradeAs
 // "A" uses the A cutoff when the setup has one. A syllabus that only lists
 // A- and A+ still has an A: the lowest cutoff in the family is what it takes
 // to get any A, so that one answers the question, under its own label.
-function letterCutoff(
+// The final exam tool asks only about A, B and C; the remaining-work solver
+// also asks about D, so the families here run through D.
+export function letterCutoff(
   cutoffs: Record<string, number>,
-  family: "A" | "B" | "C",
+  family: "A" | "B" | "C" | "D",
 ): { letter: string; cutoff: number } | null {
   const exact = cutoffs[family];
   if (typeof exact === "number" && Number.isFinite(exact)) {

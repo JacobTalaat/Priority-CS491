@@ -1,4 +1,9 @@
 import { describeFinalExamResult, type FinalExamLetterResult, type FinalExamResult } from "./final-exam-solver";
+import {
+  describeRemainingWorkResult,
+  type RemainingWorkLetterResult,
+  type RemainingWorkResult,
+} from "./remaining-work-solver";
 import type { CategoryBreakdown } from "./grade-engine";
 import type { UnsupportedReason, WeightedGradeResult } from "./weighted-grade";
 
@@ -173,3 +178,83 @@ export function finalExamOutOfReachNotice(finalExam: FinalExamResult): string | 
   const reachable = finalExam.results.find((result) => result.status === "needed" || result.status === "secured");
   return reachable ? `${headline} ${describeFinalExamResult(reachable, finalExam.otherWorkPending)}` : headline;
 }
+
+export type RemainingWorkRow = { letter: string; sentence: string; badge: string };
+
+// One row per letter the remaining-work solver answered, worded by the solver
+// itself so the page and any other client say exactly the same thing.
+export function remainingWorkRows(remainingWork: RemainingWorkResult): RemainingWorkRow[] {
+  if (remainingWork.status !== "solved") {
+    return [];
+  }
+  return remainingWork.results.map((result) => ({
+    letter: result.letter,
+    sentence: describeRemainingWorkResult(result),
+    badge: remainingWorkBadge(result),
+  }));
+}
+
+function remainingWorkBadge(result: RemainingWorkLetterResult): string {
+  switch (result.status) {
+    case "needed":
+      return `Need ${formatPercent(result.percent)}`;
+    case "secured":
+      return "Secured so far";
+    case "out-of-reach":
+      return "Out of reach";
+    case "unknown":
+      return "Can't tell yet";
+  }
+}
+
+// When an A (or the lowest A the setup has, like A-) can't be reached, say so up front and
+// point at the best letter that still can be, so the news comes with something to aim for.
+export function remainingWorkOutOfReachNotice(remainingWork: RemainingWorkResult): string | null {
+  if (remainingWork.status !== "solved") {
+    return null;
+  }
+  const a = remainingWork.results.find((result) => /^A/.test(result.letter));
+  if (!a || a.status !== "out-of-reach") {
+    return null;
+  }
+  const headline = describeRemainingWorkResult(a);
+  const reachable = remainingWork.results.find((result) => result.status === "needed" || result.status === "secured");
+  return reachable ? `${headline} ${describeRemainingWorkResult(reachable)}` : headline;
+}
+
+// Names what the average applies to: the one assignment left by its title,
+// otherwise the count. Work that is past due but ungraded is still in here,
+// so it reads "ungraded", never "upcoming".
+export function remainingWorkCountLine(remainingWork: RemainingWorkResult): string | null {
+  if (remainingWork.status !== "solved") {
+    return null;
+  }
+  if (remainingWork.count === 1 && remainingWork.singleTitle) {
+    return `${remainingWork.singleTitle} is the only ungraded assignment left.`;
+  }
+  if (remainingWork.count === 0) {
+    return "No ungraded assignments are in Canvas yet.";
+  }
+  return `${remainingWork.count} ungraded assignments left.`;
+}
+
+// Says which categories hold weight no Canvas assignment carries yet, so the
+// average is read as covering them too.
+export function remainingWorkMissingLine(remainingWork: RemainingWorkResult): string | null {
+  if (remainingWork.status !== "solved" || remainingWork.missingCategories.length === 0) {
+    return null;
+  }
+  const names = remainingWork.missingCategories;
+  if (names.length === 1) {
+    return `${names[0]} isn't in Canvas yet; it's counted at the same average.`;
+  }
+  const joined =
+    names.length === 2
+      ? `${names[0]} and ${names[1]}`
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${joined} aren't in Canvas yet; they're counted at the same average.`;
+}
+
+// The one-line statement of what the answer assumes, kept beside the numbers.
+export const REMAINING_WORK_ASSUMPTIONS =
+  "Assumes the same average on everything left; assignments not posted yet inside a posted category aren't counted; extra credit is left out.";

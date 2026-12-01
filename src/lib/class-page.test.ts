@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  REMAINING_WORK_ASSUMPTIONS,
   categoryLine,
   dueText,
   finalExamOutOfReachNotice,
   finalExamRows,
   formatPercent,
   gradeSummary,
+  remainingWorkCountLine,
+  remainingWorkMissingLine,
+  remainingWorkOutOfReachNotice,
+  remainingWorkRows,
   scoreText,
   shareText,
   progressSummary,
@@ -197,5 +202,163 @@ describe("progressSummary", () => {
 
   it("is null once everything is graded", () => {
     expect(progressSummary({ earned: 88, graded: 100, best: 88, bestLetter: "B" })).toBeNull();
+  });
+});
+
+describe("remainingWorkRows", () => {
+  it("gives one row per letter with the solver's sentence and a short badge", () => {
+    expect(
+      remainingWorkRows({
+        status: "solved",
+        results: [
+          { letter: "A", status: "needed", percent: 78.5 },
+          { letter: "B", status: "secured" },
+          { letter: "C", status: "unknown" },
+        ],
+        count: 2,
+        singleTitle: null,
+        missingCategories: [],
+      }),
+    ).toEqual([
+      { letter: "A", sentence: "You need to average 78.5% on the rest for an A.", badge: "Need 78.5%" },
+      {
+        letter: "B",
+        sentence: "You keep a B even with a 0 average on everything left so far.",
+        badge: "Secured so far",
+      },
+      { letter: "C", sentence: "We can't tell yet what you would need to average for a C.", badge: "Can't tell yet" },
+    ]);
+  });
+
+  it("is empty when there is nothing solved", () => {
+    expect(remainingWorkRows({ status: "no-remaining" })).toEqual([]);
+    expect(remainingWorkRows({ status: "no-cutoffs" })).toEqual([]);
+  });
+});
+
+describe("remainingWorkOutOfReachNotice", () => {
+  it("says an A is out of reach and points at the best letter still possible", () => {
+    expect(
+      remainingWorkOutOfReachNotice({
+        status: "solved",
+        results: [
+          { letter: "A", status: "out-of-reach", best: 87.36 },
+          { letter: "B", status: "needed", percent: 64 },
+          { letter: "C", status: "secured" },
+        ],
+        count: 2,
+        singleTitle: null,
+        missingCategories: [],
+      }),
+    ).toBe(
+      "An A is out of reach: a perfect average on the rest brings you to 87.3%. " +
+        "You need to average 64% on the rest for a B.",
+    );
+  });
+
+  it("stays quiet while an A is still possible", () => {
+    expect(
+      remainingWorkOutOfReachNotice({
+        status: "solved",
+        results: [
+          { letter: "A", status: "needed", percent: 95 },
+          { letter: "B", status: "secured" },
+        ],
+        count: 2,
+        singleTitle: null,
+        missingCategories: [],
+      }),
+    ).toBeNull();
+    expect(remainingWorkOutOfReachNotice({ status: "no-answer" })).toBeNull();
+  });
+});
+
+describe("remainingWorkCountLine", () => {
+  it("names the only assignment left by its title", () => {
+    expect(
+      remainingWorkCountLine({
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 80 }],
+        count: 1,
+        singleTitle: "Midterm 2",
+        missingCategories: [],
+      }),
+    ).toBe("Midterm 2 is the only ungraded assignment left.");
+  });
+
+  it("counts the assignments left, overdue ones included", () => {
+    expect(
+      remainingWorkCountLine({
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 71.4 }],
+        count: 5,
+        singleTitle: null,
+        missingCategories: [],
+      }),
+    ).toBe("5 ungraded assignments left.");
+  });
+
+  it("reads correctly when only missing categories remain", () => {
+    expect(
+      remainingWorkCountLine({
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 75 }],
+        count: 0,
+        singleTitle: null,
+        missingCategories: ["Final"],
+      }),
+    ).toBe("No ungraded assignments are in Canvas yet.");
+  });
+
+  it("is null when there is nothing solved", () => {
+    expect(remainingWorkCountLine({ status: "no-remaining" })).toBeNull();
+  });
+
+  it("names missing categories and says they are counted at the same average", () => {
+    expect(
+      remainingWorkMissingLine({
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 85.8 }],
+        count: 1,
+        singleTitle: "Homework 2",
+        missingCategories: ["Final"],
+      }),
+    ).toBe("Final isn't in Canvas yet; it's counted at the same average.");
+    expect(
+      remainingWorkMissingLine({
+        status: "solved",
+        results: [{ letter: "B", status: "needed", percent: 75 }],
+        count: 1,
+        singleTitle: "Homework 2",
+        missingCategories: ["Final", "Labs"],
+      }),
+    ).toBe("Final and Labs aren't in Canvas yet; they're counted at the same average.");
+    expect(
+      remainingWorkMissingLine({
+        status: "solved",
+        results: [],
+        count: 0,
+        singleTitle: null,
+        missingCategories: ["Final", "Labs", "Participation"],
+      }),
+    ).toBe("Final, Labs and Participation aren't in Canvas yet; they're counted at the same average.");
+    expect(remainingWorkMissingLine({ status: "no-remaining" })).toBeNull();
+    expect(
+      remainingWorkMissingLine({
+        status: "solved",
+        results: [],
+        count: 1,
+        singleTitle: null,
+        missingCategories: [],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("REMAINING_WORK_ASSUMPTIONS", () => {
+  it("states the assumptions in one short line", () => {
+    expect(REMAINING_WORK_ASSUMPTIONS).toBe(
+      "Assumes the same average on everything left; assignments not posted yet inside a posted category aren't counted; extra credit is left out.",
+    );
   });
 });

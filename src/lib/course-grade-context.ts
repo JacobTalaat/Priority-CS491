@@ -4,9 +4,11 @@ import { parseSavedSetup, withFinalExamCategory, type GradeSetupPayload } from "
 export type CourseGradeSetupSource = "student" | "canvas" | "syllabus" | null;
 
 // The grade row the grade pages need: the score the engines read, plus the
-// excused flag the what-if tool refuses on.
+// excused flag the what-if tool refuses on, and the title the remaining-work
+// answer names when one assignment is all that is left.
 export type CourseGradeAssignment = {
   id: string;
+  title: string;
   pointsPossible: number;
   grade: { score: number | null; excused: boolean } | null;
 };
@@ -64,6 +66,7 @@ export async function loadCourseGradeContext(
       assignments: {
         select: {
           id: true,
+          title: true,
           pointsPossible: true,
           grade: { select: { score: true, excused: true } },
         },
@@ -94,6 +97,7 @@ export async function loadCourseGradeContext(
     setup,
     assignments: course.assignments.map((assignment) => ({
       id: assignment.id,
+      title: assignment.title,
       pointsPossible: assignment.pointsPossible,
       grade: assignment.grade,
     })),

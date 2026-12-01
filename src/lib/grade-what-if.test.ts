@@ -21,7 +21,7 @@ function makeSetup(
 }
 
 function makeAssignment(id: string, pointsPossible: number, score: number | null = null, excused = false): CourseGradeAssignment {
-  return { id, pointsPossible, grade: { score, excused } };
+  return { id, title: id, pointsPossible, grade: { score, excused } };
 }
 
 function compute(

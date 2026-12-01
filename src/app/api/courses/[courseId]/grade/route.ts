@@ -9,6 +9,7 @@ import {
   type CategoryBreakdown,
 } from "@/lib/grade-engine";
 import { readFinalExamAssignmentId, solveFinalExam, type FinalExamResult } from "@/lib/final-exam-solver";
+import { solveRemainingWork, type RemainingWorkResult } from "@/lib/remaining-work-solver";
 import { assignmentShares, type AssignmentShare } from "@/lib/grade-share";
 import { letterForGrade, letterGrade, letterTier, type LetterTier } from "@/lib/letter-grade";
 
@@ -40,6 +41,7 @@ type GradeResponse = {
   } | null;
   breakdown: CategoryBreakdown[];
   finalExam: FinalExamResult;
+  remainingWork: RemainingWorkResult;
   shares: AssignmentShare[];
 };
 
@@ -88,6 +90,16 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     unsupportedRules: setup?.unsupportedRules ?? [],
   });
 
+  // The average needed on everything left is answered by the same normalized
+  // setup and the same engine, so it can never disagree with the grade above.
+  const remainingWork = solveRemainingWork({
+    choice,
+    assignments,
+    cutoffs: setup?.cutoffs ?? {},
+    finalExamWeight: setup?.finalExamWeight ?? 0,
+    unsupportedRules: setup?.unsupportedRules ?? [],
+  });
+
   return NextResponse.json({
     course: loaded.course,
     setupConfirmed: loaded.setupConfirmed,
@@ -110,6 +122,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
       : null,
     breakdown,
     finalExam,
+    remainingWork,
     shares: assignmentShares(setup, assignments),
   });
 }

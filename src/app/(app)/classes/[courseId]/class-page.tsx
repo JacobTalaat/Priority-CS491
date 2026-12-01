@@ -16,8 +16,14 @@ import {
   shareText,
   progressSummary,
   weightedNote,
+  remainingWorkCountLine,
+  remainingWorkMissingLine,
+  remainingWorkOutOfReachNotice,
+  remainingWorkRows,
+  REMAINING_WORK_ASSUMPTIONS,
 } from "@/lib/class-page";
 import { describeFinalExamResult } from "@/lib/final-exam-solver";
+import { describeRemainingWorkResult } from "@/lib/remaining-work-solver";
 import { useShowGrades } from "@/lib/grades-visibility";
 import styles from "./class-page.module.css";
 
@@ -140,6 +146,20 @@ export function ClassPageView({ details, grade }: { details: CourseDetailsRespon
                 Final exam
               </h2>
               <FinalExamTool finalExam={grade.data.finalExam} setupHref={setupHref} showGrades={showGrades} />
+            </section>
+          ) : null}
+
+          {grade.ok ? (
+            <section className={styles.section} aria-labelledby="class-remaining">
+              <h2 id="class-remaining" className={styles.sectionTitle}>
+                Remaining work
+              </h2>
+              <RemainingWorkTool
+                remainingWork={grade.data.remainingWork}
+                assignments={details.assignments}
+                setupHref={setupHref}
+                showGrades={showGrades}
+              />
             </section>
           ) : null}
 
@@ -340,6 +360,60 @@ function FinalExamTool({
           Other work in this class isn’t graded yet, so these numbers can move as those grades come in.
         </p>
       ) : null}
+    </>
+  );
+}
+
+function RemainingWorkTool({
+  remainingWork,
+  assignments,
+  setupHref,
+  showGrades,
+}: {
+  remainingWork: CourseGradeResponse["remainingWork"];
+  assignments: CourseDetailsResponse["assignments"];
+  setupHref: string;
+  showGrades: boolean;
+}) {
+  // The needed averages are grade figures, so the whole tool goes quiet while
+  // grades are hidden, the same as the final exam tool.
+  if (!showGrades) {
+    return <p className={styles.muted}>Grade hidden</p>;
+  }
+  if (assignments.length === 0) {
+    return <p className={styles.muted}>No assignments imported for this class yet.</p>;
+  }
+  if (remainingWork.status !== "solved" || remainingWork.results.length === 0) {
+    // Adding letter cutoffs, or counting the final's weight in a category,
+    // happens on the grade setup page.
+    const fixable =
+      remainingWork.status === "no-cutoffs" ||
+      (remainingWork.status === "unsupported" && remainingWork.reason === "unassigned-weight");
+    return (
+      <p className={styles.muted}>
+        {describeRemainingWorkResult(remainingWork)}{" "}
+        {fixable ? (
+          <Link className={styles.inlineLink} href={setupHref}>
+            Open the grade setup
+          </Link>
+        ) : null}
+      </p>
+    );
+  }
+  const outOfReach = remainingWorkOutOfReachNotice(remainingWork);
+  const countLine = remainingWorkCountLine(remainingWork);
+  const missingLine = remainingWorkMissingLine(remainingWork);
+  return (
+    <>
+      {outOfReach ? <Notice tone="warning">{outOfReach}</Notice> : null}
+      <List label="Average you need on the rest">
+        {remainingWorkRows(remainingWork).map((row) => (
+          <ListRow key={row.letter} title={row.letter} meta={row.sentence} trailing={row.badge} />
+        ))}
+      </List>
+      {countLine ? <p className={styles.muted}>{countLine}</p> : null}
+      {missingLine ? <p className={styles.muted}>{missingLine}</p> : null}
+      <p className={styles.muted}>{REMAINING_WORK_ASSUMPTIONS}</p>
     </>
   );
 }
