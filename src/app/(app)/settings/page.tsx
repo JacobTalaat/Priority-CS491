@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ButtonLink, PageHeader } from "@/components/ui";
+import { Appearance } from "./appearance";
 import { CanvasConnection } from "./canvas-connection";
 import { CalendarFeed } from "./calendar-feed";
 import { DeleteAccount } from "./delete-account";
@@ -26,6 +27,7 @@ export default async function SettingsPage({
       <CalendarFeed />
       <NotificationPreferences />
       <PushNotifications />
+      <Appearance />
       <TwoFactor />
       <DeleteAccount />
     </>
