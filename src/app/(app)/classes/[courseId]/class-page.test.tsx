@@ -327,7 +327,7 @@ describe("ClassPageView", () => {
     };
     const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: missing }} />);
     const section = remainingSection(html).replace(/&#x27;/g, "'");
-    expect(section).toContain("Final and Labs aren't in Canvas yet; they're counted at the same average.");
+    expect(section).toContain("Final and Labs have no assignments counted yet; they're counted at the same average.");
     expect(section).toContain("Homework 2 is the only ungraded assignment left.");
   });
 
@@ -344,8 +344,8 @@ describe("ClassPageView", () => {
     };
     const html = renderToStaticMarkup(<ClassPageView details={details} grade={{ ok: true, data: onlyMissing }} />);
     const section = remainingSection(html).replace(/&#x27;/g, "'");
-    expect(section).toContain("No ungraded assignments are in Canvas yet.");
-    expect(section).toContain("Final isn't in Canvas yet; it's counted at the same average.");
+    expect(section).toContain("No ungraded assignments are counted yet.");
+    expect(section).toContain("Final has no assignments counted yet; it's counted at the same average.");
     expect(section).not.toContain("0 ungraded assignments");
   });
 
@@ -463,8 +463,8 @@ describe("ClassPageView", () => {
     );
     const section = remainingSection(html).replace(/&#x27;/g, "'");
     expect(section).toContain("You need to average 90% on the rest for an A.");
-    expect(section).toContain("No ungraded assignments are in Canvas yet.");
-    expect(section).toContain("Homework and Final aren't in Canvas yet; they're counted at the same average.");
+    expect(section).toContain("No ungraded assignments are counted yet.");
+    expect(section).toContain("Homework and Final have no assignments counted yet; they're counted at the same average.");
     expect(section).not.toContain("No assignments imported for this class yet.");
   });
 

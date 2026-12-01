@@ -357,7 +357,7 @@ describe("solveRemainingWork", () => {
 
   it("keeps a scored zero-point bonus in a category that has posted work", () => {
     // Homework 100: hw-1 graded 50/100, hw-2 ungraded 100, and bonus-1 worth
-    // 5 points on 0 possible. The category has posted work, so no synthetic
+    // 5 points on 0 possible. The category has counted work, so no synthetic
     // is added and the bonus is counted exactly as the engine counts it: the
     // grade is (55+100p)/2 = 27.5 + 50p, so B=70 needs 85%, not the 90% a
     // dropped bonus would demand.

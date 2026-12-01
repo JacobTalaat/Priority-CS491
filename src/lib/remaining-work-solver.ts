@@ -21,9 +21,10 @@ export type RemainingWorkResult =
       // one is left, singleTitle names it so a count is never shown for one.
       count: number;
       singleTitle: string | null;
-      // Regular weighted categories whose weight no assignment in Canvas
-      // carries yet, in setup order. Their work is not posted, so the average
-      // is counted there too, on a stand-in the engines never see otherwise.
+      // Regular weighted categories whose weight no counted assignment
+      // carries yet, in setup order. Nothing is counted there — work can be
+      // posted but mapped nowhere — so the average is counted there too, on a
+      // stand-in the engines never see otherwise.
       missingCategories: string[];
     }
   | { status: "no-remaining" }
@@ -67,7 +68,7 @@ const MONOTONIC_TOLERANCE = 1e-9;
 // remaining assignment's points possible stands for "the same average on
 // everything left", and the solver bisects p per letter cutoff.
 //
-// A weighted category whose weight no assignment in Canvas carries yet is
+// A weighted category whose weight no counted assignment carries yet is
 // answered with a synthetic 100-point assignment scored at the same average
 // (see remainingWorkCourse), because the engines would otherwise silently
 // renormalize that weight away and every answer would be invented.
@@ -202,7 +203,7 @@ function syntheticId(categoryName: string): string {
 }
 
 // The course the solver actually grades, in memory only: the real remaining
-// assignments, the regular weighted categories whose weight no posted
+// assignments, the regular weighted categories whose weight no counted
 // assignment carries yet (each answered with one synthetic 100-point
 // assignment scored at the same average, mapped into its category in a copied
 // setup), and the hypothetical builder. Exported so tests can feed a reported
@@ -242,8 +243,8 @@ export function buildRemainingWorkCourse(
   // A scored zero-point assignment mapped into a missing category is pure
   // bonus the engines would divide by the synthetic's invented 100 points, so
   // its score is left out of the in-memory course: the missing weight is
-  // answered at the same average alone. A bonus in a category that has posted
-  // work is untouched — the engine counts it exactly as it does today.
+  // answered at the same average alone. A bonus in a category that has
+  // counted work is untouched — the engine counts it exactly as it does today.
   const bonusIdsInMissing = new Set(
     setup
       ? setup.assignmentMappings
@@ -290,9 +291,10 @@ export function buildRemainingWorkCourse(
   };
 }
 
-// A regular weighted category whose weight no assignment in Canvas carries
+// A regular weighted category whose weight no counted assignment carries
 // yet: positive weight, not extra credit, and no mapped assignment with
-// positive finite points — graded, ungraded, or excused. An excused-only
+// positive finite points — graded, ungraded, or excused. Work posted but
+// mapped nowhere doesn't count a category. An excused-only
 // category is not missing: its weight really drops, the way the engines
 // already count it.
 function isMissingCategory(
