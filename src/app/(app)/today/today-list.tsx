@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AskMyClasses } from "@/components/ask/ask-my-classes";
 import { Button, ButtonLink, Input, Notice, PageHeader } from "@/components/ui";
-import { NETWORK_ERROR } from "@/lib/api-client";
-import { NO_PLAN_ERROR } from "@/lib/plan-messages";
-import { getPlan, getToday, makePlan, markDone, skipItem, undoItem } from "@/lib/today-client";
-import type { PlanStep, TodayItem, TodayResponse } from "@/lib/today-client";
+import { getToday, markDone, skipItem, undoItem } from "@/lib/today-client";
+import type { TodayItem, TodayResponse } from "@/lib/today-client";
 import { isValidTodayHours, readTodayHours, saveTodayHours } from "@/lib/today-hours";
 import { boundaryTag, dueLabel, shareLabel } from "@/lib/today-list";
 import styles from "./today.module.css";
+import { EMPTY_PANEL, PlanDisclosure } from "./plan-panel";
+import type { PlansController } from "./plan-panel";
+import { usePlanPanels } from "./use-plan-panels";
 
 // How long "Undo" stays on screen after marking something done or skipping it.
 export const UNDO_MS = 6000;
@@ -71,95 +72,6 @@ function reconcileGetResponse(
     startedAt > lastSavedActionSeq &&
     ![...records.values()].some((record) => record.status === "pending");
   return { data: { ...data, items }, planCurrent };
-}
-
-// The plan panel's state for one assignment, held by the list so it survives
-// a row leaving the screen (a done, a skip and its undo, a loud reload) and
-// coming back. A late response for an unlisted row is still stored. "idle" is
-// a panel that was never opened; the saved plan is fetched only when it is
-// first opened, and a response that lands after the panel closed is kept
-// without reopening it.
-//
-// "loading" and "making" carry the view the request started from, so the
-// button that was pressed stays mounted (disabled) and focus never falls off
-// the panel mid-request. previous is never itself in flight: the in-flight
-// buttons are disabled, so a press can only start from a settled view.
-type PlanPanelState =
-  | { status: "idle" }
-  | { status: "loading"; previous: PlanPanelState | null }
-  | { status: "making"; previous: PlanPanelState | null }
-  | { status: "noPlan" }
-  | {
-      status: "ready";
-      steps: PlanStep[];
-      totalMinutes: number;
-      // Whether the saved plan still describes the assignment (the ranking's
-      // own comparison): false offers "Make a new plan".
-      current: boolean;
-      // True only for a plan made this visit that no list GET started after
-      // the make has applied yet.
-      fresh: boolean;
-      // The GET sequence at the moment the make settled; only meaningful
-      // with fresh.
-      madeAt: number;
-    }
-  | {
-      status: "error";
-      message: string;
-      // "none": the daily limit is the meter, not a failure, so there is
-      // nothing to retry before midnight New York time; a POST 404 likewise
-      // has nothing to retry.
-      retry: "load" | "make" | "none";
-    };
-
-// One assignment's panel: the plan state plus whether the disclosure is open.
-type PlanPanel = { open: boolean; state: PlanPanelState };
-
-const EMPTY_PANEL: PlanPanel = { open: false, state: { status: "idle" } };
-
-// What the list hands its rows for the plan panels.
-type PlansController = {
-  panels: Map<string, PlanPanel>;
-  onToggle: (assignmentId: string) => void;
-  onMake: (assignmentId: string) => void;
-  onRetryLoad: (assignmentId: string) => void;
-};
-
-// Turns any failed plan request into a distinct, plain panel message. The
-// daily limit speaks with the server's own words and offers no retry; a
-// POST's 404 is the server's message with nothing to retry; 502 and 503 read
-// differently per direction; a network failure says so.
-function planPanelError(
-  result: { status: number; error: string },
-  kind: "load" | "make",
-): PlanPanelState {
-  if (result.status === 0) {
-    return { status: "error", message: NETWORK_ERROR, retry: kind };
-  }
-  if (result.status === 429 || (result.status === 404 && kind === "make")) {
-    return { status: "error", message: result.error, retry: "none" };
-  }
-  if (result.status === 503) {
-    return { status: "error", message: "Plans are paused for now.", retry: kind };
-  }
-  if (result.status === 502) {
-    return {
-      status: "error",
-      message: kind === "make" ? "Couldn't make a plan just now." : "Couldn't load the plan just now.",
-      retry: kind,
-    };
-  }
-  return { status: "error", message: result.error, retry: kind };
-}
-
-// "45 min" under an hour, then "1 hr" and "1 hr 30 min".
-export function formatPlanMinutes(minutes: number): string {
-  if (minutes < 60) {
-    return `${minutes} min`;
-  }
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
 }
 
 async function loadToday(hours: number | null): Promise<LoadState> {
@@ -227,116 +139,7 @@ export function TodayList() {
   const loudRequestId = useRef(0);
   const loudInFlight = useRef(0);
   const reconcileOwed = useRef(false);
-  // The plan panels live above the rows: a row that leaves the screen (a
-  // done, a skip and its undo, a loud reload) must not drop its panel's
-  // state, and a late response for an unlisted row is kept for when it comes
-  // back. Each assignment owns its panel; no two rows ever share one.
-  const [planPanels, setPlanPanels] = useState<Map<string, PlanPanel>>(new Map());
-  // Guards double taps on a panel's make button across unmount/remounts:
-  // while one make is in flight no second POST may start.
-  const makingPlans = useRef(new Set<string>());
-
-  function patchPlanPanel(id: string, patch: (panel: PlanPanel) => PlanPanel) {
-    setPlanPanels((current) => {
-      const next = new Map(current);
-      next.set(id, patch(next.get(id) ?? EMPTY_PANEL));
-      return next;
-    });
-  }
-
-  // Reads the saved plan only: the AI is asked solely by a panel's make
-  // button. previous is the error view a retry started from, kept rendered
-  // with its button disabled while this GET is in flight.
-  async function loadSavedPlan(id: string, previous: PlanPanelState | null = null) {
-    patchPlanPanel(id, (panel) => ({ ...panel, state: { status: "loading", previous } }));
-    const result = await getPlan(id);
-    if (result.ok) {
-      patchPlanPanel(id, (panel) => ({
-        ...panel,
-        state: {
-          status: "ready",
-          steps: result.data.steps,
-          totalMinutes: result.data.totalMinutes,
-          current: result.data.current,
-          fresh: false,
-          madeAt: 0,
-        },
-      }));
-    } else if (result.status === 404 && result.error === NO_PLAN_ERROR) {
-      patchPlanPanel(id, (panel) => ({ ...panel, state: { status: "noPlan" } }));
-    } else {
-      const failure = planPanelError(result, "load");
-      patchPlanPanel(id, (panel) => ({ ...panel, state: failure }));
-    }
-  }
-
-  async function makePlanFor(id: string) {
-    if (makingPlans.current.has(id)) {
-      return;
-    }
-    makingPlans.current.add(id);
-    try {
-      patchPlanPanel(id, (panel) => ({ ...panel, state: { status: "making", previous: panel.state } }));
-      const result = await makePlan(id);
-      if (result.ok) {
-        // The note only belongs to a plan made now: one that was already
-        // saved (a cache hit) has been feeding the list since it was made.
-        // The make settles in the GET sequence, so a list GET that started
-        // before it keeps the note and a later one clears it.
-        const madeAt = requestId.current;
-        patchPlanPanel(id, (panel) => ({
-          ...panel,
-          state: {
-            status: "ready",
-            steps: result.data.steps,
-            totalMinutes: result.data.totalMinutes,
-            current: true,
-            fresh: !result.data.cached,
-            madeAt,
-          },
-        }));
-      } else {
-        const failure = planPanelError(result, "make");
-        patchPlanPanel(id, (panel) => ({ ...panel, state: failure }));
-      }
-    } finally {
-      makingPlans.current.delete(id);
-    }
-  }
-
-  function togglePlanPanel(id: string) {
-    const panel = planPanels.get(id) ?? EMPTY_PANEL;
-    const open = !panel.open;
-    patchPlanPanel(id, (current) => ({ ...current, open }));
-    if (open && panel.state.status === "idle") {
-      void loadSavedPlan(id);
-    }
-  }
-
-  // A list GET that started after a plan was made has been applied to the
-  // list: the made-now note is no longer news for that plan. A GET that was
-  // already in flight when the make settled keeps it until a later one.
-  const clearFreshNotes = useCallback((startedAt: number) => {
-    setPlanPanels((current) => {
-      let changed = false;
-      const next = new Map(current);
-      for (const [id, panel] of next) {
-        const state = panel.state;
-        if (state.status === "ready" && state.fresh && state.madeAt < startedAt) {
-          next.set(id, { ...panel, state: { ...state, fresh: false } });
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
-  }, []);
-
-  const plans: PlansController = {
-    panels: planPanels,
-    onToggle: togglePlanPanel,
-    onMake: makePlanFor,
-    onRetryLoad: (id) => void loadSavedPlan(id),
-  };
+  const { plans, clearFreshNotes } = usePlanPanels(requestId);
 
   // A GET applied to the screen is server truth: an item it lists again (e.g.
   // a skip that expired past New York midnight) is no longer off tonight's
@@ -787,7 +590,7 @@ export function TodayItems({
   }
   return (
     <ol className={styles.list} aria-label="Today">
-      {/* Keyed by assignment so each row's plan panel keeps its state across
+      {/* Keyed by assignment so a row keeps its own panel and DOM across
           quiet reloads and reordering while the row stays listed. */}
       {items.map((item, index) => (
         <TodayRow key={item.assignmentId} item={item} index={index} onAction={onAction} now={now} plans={plans} />
@@ -894,160 +697,3 @@ function TodayRow({
   );
 }
 
-// One row's read-only assignment plan. Opening the disclosure only reads the
-// saved plan; the AI is asked solely by a panel's make button, which posts
-// without hours so the whole plan comes back. The state itself lives in the
-// list above the rows.
-function PlanDisclosure({
-  assignmentId,
-  title,
-  panel,
-  onToggle,
-  onMake,
-  onRetryLoad,
-}: {
-  assignmentId: string;
-  title: string;
-  panel: PlanPanel;
-  onToggle: () => void;
-  onMake: () => void;
-  onRetryLoad: () => void;
-}) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const state = panel.state;
-  const inFlight = state.status === "loading" || state.status === "making";
-  const statusLine =
-    state.status === "loading" ? "Loading the plan…" : state.status === "making" ? "Making your plan…" : "";
-  const panelId = `plan-${assignmentId}`;
-
-  // A pressed button stays mounted but disabled, so focus is moved onto the
-  // panel itself instead of falling to the body.
-  function press(action: () => void) {
-    action();
-    panelRef.current?.focus();
-  }
-
-  const bodyProps = {
-    disabled: inFlight,
-    onMake: () => press(onMake),
-    onRetryLoad: () => press(onRetryLoad),
-    onRetryMake: () => press(onMake),
-  };
-
-  return (
-    <div className={styles.planArea}>
-      <button
-        type="button"
-        className={styles.planToggle}
-        aria-label={`Plan for ${title}`}
-        aria-expanded={panel.open}
-        aria-controls={panel.open ? panelId : undefined}
-        onClick={onToggle}
-      >
-        Plan
-      </button>
-      {panel.open ? (
-        <div
-          className={styles.planPanel}
-          id={panelId}
-          tabIndex={-1}
-          ref={panelRef}
-          aria-busy={inFlight || undefined}
-        >
-          {/* While a request is in flight the view it started from stays
-              mounted with its buttons disabled, next to the status line. */}
-          {state.status === "loading" || state.status === "making" ? (
-            state.previous ? (
-              <PlanBody state={state.previous} {...bodyProps} />
-            ) : null
-          ) : (
-            <PlanBody state={state} {...bodyProps} />
-          )}
-          {/* The status region is always here while the panel is open, so its
-              text changes onto an existing region. */}
-          <p className={styles.planStatus} role="status">
-            {statusLine}
-          </p>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// The settled views of a plan panel; buttons pass disabled through so an
-// in-flight overlay can keep them mounted but inert.
-function PlanBody({
-  state,
-  disabled,
-  onMake,
-  onRetryLoad,
-  onRetryMake,
-}: {
-  state: PlanPanelState;
-  disabled: boolean;
-  onMake: () => void;
-  onRetryLoad: () => void;
-  onRetryMake: () => void;
-}) {
-  if (state.status === "idle" || state.status === "loading" || state.status === "making") {
-    return null;
-  }
-  if (state.status === "noPlan") {
-    return (
-      <div className={styles.planActions}>
-        <p className={styles.planStatus}>No plan yet.</p>
-        <Button variant="secondary" disabled={disabled} onClick={onMake}>
-          Make a plan
-        </Button>
-      </div>
-    );
-  }
-  if (state.status === "ready") {
-    return (
-      <div className={styles.planContent}>
-        <ol className={styles.planSteps}>
-          {state.steps.map((step, stepIndex) => (
-            <li key={stepIndex}>
-              <span className={styles.planStepTitle}>{step.title}</span>
-              <span className={styles.planStepMinutes}>{formatPlanMinutes(step.minutes)}</span>
-            </li>
-          ))}
-        </ol>
-        <p className={styles.planTotal}>Total: {formatPlanMinutes(state.totalMinutes)}</p>
-        <p className={styles.planNote}>Times are estimates.</p>
-        {!state.current ? (
-          <div className={styles.planActions}>
-            <p className={styles.planStale} role="status">
-              This assignment changed after this plan was made.
-            </p>
-            <Button variant="secondary" disabled={disabled} onClick={onMake}>
-              Make a new plan
-            </Button>
-          </div>
-        ) : null}
-        {state.current && state.fresh ? (
-          <p className={styles.planFresh} role="status">
-            Today will use this time estimate the next time the list updates.
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-  return (
-    <div className={styles.planActions}>
-      <p className={styles.planError} role="alert">
-        {state.message}
-      </p>
-      {state.retry === "load" ? (
-        <Button variant="secondary" disabled={disabled} onClick={onRetryLoad}>
-          Try again
-        </Button>
-      ) : null}
-      {state.retry === "make" ? (
-        <Button variant="secondary" disabled={disabled} onClick={onRetryMake}>
-          Try again
-        </Button>
-      ) : null}
-    </div>
-  );
-}
