@@ -8,6 +8,7 @@ import {
   gradeSummary,
   scoreText,
   shareText,
+  progressSummary,
   weightedNote,
 } from "./class-page";
 
@@ -173,5 +174,28 @@ describe("finalExamOutOfReachNotice", () => {
       }),
     ).toBeNull();
     expect(finalExamOutOfReachNotice({ status: "no-final" })).toBeNull();
+  });
+});
+
+describe("progressSummary", () => {
+  it("describes a course still being graded: earned so far, share graded, and the best case", () => {
+    expect(progressSummary({ earned: 27.32, graded: 64, best: 63.32, bestLetter: "D" })).toEqual({
+      graded: 64,
+      earnedLine: "27.32 of 100 points earned so far",
+      gradedLine: "64% of the course graded so far",
+      bestLine: "Best you can still finish with: 63.3% (D)",
+      bestText: "Best you can still finish with: 63.3%",
+      bestLetter: "D",
+    });
+  });
+
+  it("leaves the letter out when the class has no scale", () => {
+    expect(progressSummary({ earned: 45, graded: 50, best: 95, bestLetter: null })?.bestLine).toBe(
+      "Best you can still finish with: 95%",
+    );
+  });
+
+  it("is null once everything is graded", () => {
+    expect(progressSummary({ earned: 88, graded: 100, best: 88, bestLetter: "B" })).toBeNull();
   });
 });

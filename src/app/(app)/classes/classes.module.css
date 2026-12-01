@@ -76,11 +76,12 @@
   gap: 4px 12px;
 }
 
+/* The same size as the letter, so the two read as one grade. */
 .gradePercent {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  font-size: clamp(28px, 4vw, 36px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
 }
 
 .gradeLetter {
@@ -120,4 +121,22 @@
   .grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+/* A letter's color says where it sits in the class's own scale. The letter
+   itself is always shown, so the color is never the only signal. */
+.gradeLetter[data-tier="top"] {
+  color: var(--success);
+}
+
+.gradeLetter[data-tier="good"] {
+  color: var(--accent);
+}
+
+.gradeLetter[data-tier="fair"] {
+  color: var(--warning);
+}
+
+.gradeLetter[data-tier="low"] {
+  color: var(--danger);
 }

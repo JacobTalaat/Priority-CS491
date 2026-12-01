@@ -36,12 +36,13 @@ final class APIFake: APIRequesting {
 
 func gradeJSON(
     id: String = "c1", grade: String, letter: String = "null", confirmed: Bool = true,
-    engine: String = "weighted", breakdown: String = "[]", source: String = #""student""#
+    engine: String = "weighted", breakdown: String = "[]", source: String = #""student""#,
+    progress: String = "null"
 ) -> String {
     """
     {"course":{"id":"\(id)","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},
      "setupConfirmed":\(confirmed),"setupSource":\(source),"engine":"\(engine)","letter":\(letter),"grade":\(grade),
-     "breakdown":\(breakdown),"finalExam":{"status":"no-final"},"shares":[]}
+     "breakdown":\(breakdown),"progress":\(progress),"finalExam":{"status":"no-final"},"shares":[]}
     """
 }
 
@@ -65,6 +66,36 @@ final class ClassesModelTests: XCTestCase {
         XCTAssertEqual(courses.map(\.id), ["c1", "c2"])
         XCTAssertEqual(model.grades["c1"], .calculated(percentage: 91.26, letter: "A-", weightsConfirmed: true))
         XCTAssertEqual(model.grades["c2"], .unsupported)
+    }
+
+    func testLetterTierRidesAlongToTheCard() async {
+        let api = APIFake()
+        api.set(listKey, twoClasses)
+        api.set("GET api/courses/c1/grade", #"""
+            {"course":{"id":"c1","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},
+             "setupConfirmed":true,"setupSource":"student","engine":"weighted","letter":"C","letterTier":"fair",
+             "grade":{"status":"calculated","percentage":72},"progress":null,"breakdown":[],
+             "finalExam":{"status":"no-final"},"shares":[]}
+            """#)
+        api.set("GET api/courses/c2/grade", gradeJSON(id: "c2", grade: #"{"status":"insufficient-data"}"#))
+        let model = ClassesModel(api: api)
+        await model.load()
+        XCTAssertEqual(model.grades["c1"], .calculated(percentage: 72, letter: "C", weightsConfirmed: true, letterTier: "fair"))
+    }
+
+    func testAClassStillBeingGradedShowsTheAverageWithWhatsEarned() async {
+        let api = APIFake()
+        api.set(listKey, twoClasses)
+        api.set("GET api/courses/c1/grade", gradeJSON(
+            grade: #"{"status":"calculated","percentage":42.6875}"#, letter: #""F""#,
+            progress: #"{"earned":27.32,"graded":64,"best":63.32,"bestLetter":"D"}"#))
+        api.set("GET api/courses/c2/grade", gradeJSON(
+            id: "c2", grade: #"{"status":"calculated","percentage":88}"#, letter: #""B+""#,
+            progress: #"{"earned":88,"graded":100,"best":88,"bestLetter":"B+"}"#))
+        let model = ClassesModel(api: api)
+        await model.load()
+        XCTAssertEqual(model.grades["c1"], .inProgress(percentage: 42.6875, letter: "F", earned: 27.32))
+        XCTAssertEqual(model.grades["c2"], .calculated(percentage: 88, letter: "B+", weightsConfirmed: true))
     }
 
     func testOneFailedGradeOnlyMarksItsOwnRow() async {
@@ -168,6 +199,20 @@ final class ClassFormatTests: XCTestCase {
     ) -> ClassGradeResponse.Category {
         .init(category: "Homework", weight: 40, percentage: percentage, pointsEarned: earned,
               pointsPossible: possible, gradedCount: graded, ungradedCount: ungraded, extraCredit: nil)
+    }
+
+    // The sentences in progressSummary in src/lib/class-page.ts.
+    func testProgressLines() {
+        let progress = ClassGradeResponse.Progress(earned: 27.32, graded: 64, best: 63.32, bestLetter: "D")
+        XCTAssertEqual(ClassFormat.progressLines(progress), .init(
+            graded: 64,
+            earnedLine: "27.32 of 100 points earned so far",
+            gradedLine: "64% of the course graded so far",
+            bestLine: "Best you can still finish with: 63.3% (D)"))
+        let noScale = ClassGradeResponse.Progress(earned: 45, graded: 50, best: 95, bestLetter: nil)
+        XCTAssertEqual(ClassFormat.progressLines(noScale)?.bestLine, "Best you can still finish with: 95%")
+        XCTAssertNil(ClassFormat.progressLines(.init(earned: 88, graded: 100, best: 88, bestLetter: "B")))
+        XCTAssertNil(ClassFormat.progressLines(nil))
     }
 
     // The sentences in src/lib/class-page.ts.

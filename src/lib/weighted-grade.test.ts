@@ -447,3 +447,56 @@ describe("stored setup to engine handoff", () => {
     });
   });
 });
+
+describe("calculateWeightedGrade on the earned basis", () => {
+  const setup = {
+    categories: [
+      { name: "Midterm 1", weight: 28 },
+      { name: "Midterm 2", weight: 36 },
+      { name: "Final", weight: 36 },
+    ],
+    assignmentMappings: [
+      { assignmentId: "m1", category: "Midterm 1" },
+      { assignmentId: "m2", category: "Midterm 2" },
+      { assignmentId: "final", category: "Final" },
+    ],
+    finalExamWeight: 0,
+    cutoffs: {},
+    classDetails: {},
+    unsupportedRules: [],
+  };
+  const graded = [
+    { id: "m1", pointsPossible: 100, grade: { score: 50 } },
+    { id: "m2", pointsPossible: 100, grade: { score: 37 } },
+    { id: "final", pointsPossible: 100, grade: null },
+  ];
+
+  it("counts what isn't graded yet as 0 of its weight", () => {
+    expect(calculateWeightedGrade(setup, graded, "earned")).toEqual({ status: "calculated", percentage: 27.32 });
+  });
+
+  it("keeps the graded-only average as the default", () => {
+    expect(calculateWeightedGrade(setup, graded)).toEqual({ status: "calculated", percentage: 42.6875 });
+  });
+
+  it("matches the average once everything is graded", () => {
+    const done = [...graded.slice(0, 2), { id: "final", pointsPossible: 100, grade: { score: 80 } }];
+    expect(calculateWeightedGrade(setup, done, "earned")).toEqual(calculateWeightedGrade(setup, done));
+  });
+
+  it("counts a separate final exam weight as not earned yet", () => {
+    const withFinal = { ...setup, categories: setup.categories.slice(0, 2).map((c) => ({ ...c, weight: c.weight === 28 ? 34 : 36 })), finalExamWeight: 30 };
+    // 50% of 34 + 37% of 36 = 30.32 out of 100.
+    expect(calculateWeightedGrade(withFinal, graded, "earned")).toEqual({ status: "calculated", percentage: 30.32 });
+  });
+
+  it("adds extra credit on top of what's earned", () => {
+    const withBonus = {
+      ...setup,
+      categories: [...setup.categories, { name: "Bonus", weight: 5, extraCredit: true as const }],
+      assignmentMappings: [...setup.assignmentMappings, { assignmentId: "b", category: "Bonus" }],
+    };
+    const rows = [...graded, { id: "b", pointsPossible: 10, grade: { score: 10 } }];
+    expect(calculateWeightedGrade(withBonus, rows, "earned")).toEqual({ status: "calculated", percentage: 32.32 });
+  });
+});

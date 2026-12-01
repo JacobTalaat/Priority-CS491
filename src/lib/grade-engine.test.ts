@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCategoryBreakdown, chooseGradeEngine, hasUsableCategoryWeights } from "./grade-engine";
+import { buildCategoryBreakdown, chooseGradeEngine, gradeProgress, hasUsableCategoryWeights } from "./grade-engine";
 import type { GradeSetupPayload } from "./grade-setup";
 import { calculateWeightedGrade, type GradeAssignment } from "./weighted-grade";
 
@@ -152,5 +152,45 @@ describe("buildCategoryBreakdown", () => {
     // composition over the categories that carry points.
     const weighted = calculateWeightedGrade(setup, assignments);
     expect(weighted).toEqual({ status: "calculated", percentage: 60 });
+  });
+});
+
+describe("gradeProgress", () => {
+  const setup = {
+    categories: [
+      { name: "Midterm 1", weight: 28 },
+      { name: "Midterm 2", weight: 36 },
+      { name: "Final", weight: 36 },
+      { name: "Bonus", weight: 5, extraCredit: true as const },
+    ],
+    assignmentMappings: [
+      { assignmentId: "m1", category: "Midterm 1" },
+      { assignmentId: "m2", category: "Midterm 2" },
+      { assignmentId: "final", category: "Final" },
+      { assignmentId: "b", category: "Bonus" },
+    ],
+    finalExamWeight: 0,
+    cutoffs: {},
+    classDetails: {},
+    unsupportedRules: [],
+  };
+  const rows = [
+    { id: "m1", pointsPossible: 100, grade: { score: 50 } },
+    { id: "m2", pointsPossible: 100, grade: { score: 37 } },
+    { id: "final", pointsPossible: 100, grade: null },
+    { id: "b", pointsPossible: 10, grade: null },
+  ];
+
+  it("reports earned, graded share, average and the best still possible", () => {
+    expect(gradeProgress(setup, rows)).toEqual({ earned: 27.32, graded: 64, average: 42.6875, best: 63.32 });
+  });
+
+  it("leaves ungraded extra credit out of the graded share and the best case", () => {
+    const withBonus = [...rows.slice(0, 3), { id: "b", pointsPossible: 10, grade: { score: 10 } }];
+    expect(gradeProgress(setup, withBonus)).toEqual({ earned: 32.32, graded: 64, average: 47.6875, best: 68.32 });
+  });
+
+  it("is null when nothing regular is graded", () => {
+    expect(gradeProgress(setup, rows.map((row) => ({ ...row, grade: null })))).toBeNull();
   });
 });

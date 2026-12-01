@@ -2,6 +2,7 @@ import { isExtraCredit, type GradeSetupPayload } from "@/lib/grade-setup";
 import { calculatePointsGrade } from "@/lib/points-grade";
 import {
   calculateWeightedGrade,
+  type GradeBasis,
   roundPercentage,
   type GradeAssignment,
   type WeightedGradeResult,
@@ -48,6 +49,7 @@ export function chooseGradeEngine(setup: GradeSetupPayload | null): GradeEngineC
 export function calculateCourseGrade(
   setup: GradeSetupPayload | null,
   assignments: readonly GradeAssignment[],
+  basis: GradeBasis = "graded",
 ): { choice: GradeEngineChoice; grade: WeightedGradeResult } {
   const choice = chooseGradeEngine(setup);
   if (setup && setup.unsupportedRules.length > 0) {
@@ -55,7 +57,7 @@ export function calculateCourseGrade(
   }
   const grade =
     choice.engine === "weighted"
-      ? calculateWeightedGrade(choice.setup, assignments)
+      ? calculateWeightedGrade(choice.setup, assignments, basis)
       : calculatePointsGrade(assignments);
   return { choice, grade };
 }
@@ -118,4 +120,48 @@ export function buildCategoryBreakdown(
       ...(isExtraCredit(category) ? { extraCredit: true as const } : {}),
     };
   });
+}
+
+// How far through a weighted course the student is, for reading the earned
+// grade in context: earned (out of 100, ungraded work at 0), the share of the
+// course graded so far, the average on that graded work, and the best grade
+// still possible if everything left is full marks. Extra credit not yet earned
+// is left out of the best case, since it's optional. Null when either grade
+// can't be calculated.
+export type GradeProgress = {
+  earned: number;
+  graded: number;
+  average: number;
+  best: number;
+};
+
+export function gradeProgress(
+  setup: GradeSetupPayload,
+  assignments: readonly GradeAssignment[],
+): GradeProgress | null {
+  const earned = calculateWeightedGrade(setup, assignments, "earned");
+  const average = calculateWeightedGrade(setup, assignments, "graded");
+  if (earned.status !== "calculated" || average.status !== "calculated") {
+    return null;
+  }
+  const usable = (weight: number) => Number.isFinite(weight) && weight > 0;
+  const courseWeight =
+    setup.categories.reduce(
+      (sum, category) => (!isExtraCredit(category) && usable(category.weight) ? sum + category.weight : sum),
+      0,
+    ) + (usable(setup.finalExamWeight) ? setup.finalExamWeight : 0);
+  const gradedWeight = buildCategoryBreakdown(setup, assignments).reduce(
+    (sum, row) => (row.extraCredit !== true && row.percentage !== null && usable(row.weight) ? sum + row.weight : sum),
+    0,
+  );
+  if (courseWeight <= 0) {
+    return null;
+  }
+  const graded = Math.min(100, (gradedWeight / courseWeight) * 100);
+  return {
+    earned: earned.percentage,
+    graded: roundPercentage(graded),
+    average: average.percentage,
+    best: roundPercentage(earned.percentage + (100 - graded)),
+  };
 }

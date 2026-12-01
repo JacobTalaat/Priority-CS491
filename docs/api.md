@@ -1811,6 +1811,18 @@ The needed score assumes every other ungraded assignment keeps counting the way 
 
 The `shares` array says how much each assignment is worth toward the final grade, one `{ assignmentId, share, category }` entry per assignment in the same order as the course's assignments. In a weighted course, a share is the assignment's points possible over the total points possible of every assignment mapped to its category (graded or not) times the category's weight, and `category` names the category it was mapped to. In a points course, a share is the assignment's points possible over the course's total points times 100, and `category` is always `null`. `null` means the assignment sits outside the grading math entirely — unmapped in a weighted course, or mapped to a category that carries no weight — while `0` means it is inside the math but carries no points, so it cannot move the grade. Shares depend on no grades, so they come back even when `grade.status` is `insufficient-data` — but when `grade.status` is `unsupported`, every share is `null` (with the mapped `category` kept where the setup knows it): a rule like a drop or a curve reshuffles the slice each assignment would carry, so any figure would be wrong. When a picked final exam's weight lives outside the categories, the route folds that weight into the final's own category before computing shares, so the final carries the slice the syllabus gave it. If the setup holds a weight outside the categories with no final exam picked and mapped, that weight belongs to no assignment, so every share is `null`: any number would be wrong about the final.
 
+For a weighted course, `grade.percentage` is the average on graded work: a category with nothing graded yet is left out, the same as Canvas's grade with "Calculate based only on graded assignments" on.
+
+A weighted course with a calculated grade also carries `progress`, which is `null` otherwise:
+
+- `earned` — what the student has earned out of the whole course, with work not graded yet counting as 0 of its weight. Midterms worth 28 and 36 at 50% and 37%, with a 36% final still to come, give `27.32` here and `42.69` in `grade.percentage`. Once everything is graded the two are the same.
+- `graded` — the share of the course graded so far, 0-100, from the weights of regular categories with graded work. Extra credit is left out.
+- `best` — the grade with full marks on everything not graded yet. Extra credit not yet earned is left out.
+- `bestLetter` — the letter `best` reaches, by the same rules as `letter`.
+- `bestLetterTier` — where `bestLetter` sits in the scale, as for `letterTier`.
+
+`letterTier` says where `letter` sits in the class's own scale, so clients can color it the same way: `top`, `good`, `fair` or `low`, or `null` with no letter. Letters group by family (A+, A and A- are one) and families rank by their highest cutoff. The top three families are `top`, `good` and `fair`, and the rest are `low`. A family that holds the 0 floor, like F, is always `low`.
+
 The response also carries `letter`: the label of the highest saved cutoff the calculated percentage reaches, so a client can show the grade as a letter without re-implementing the scale. Cutoffs live in `cutoffs` in the saved grade setup, and an exact boundary counts as reached (`80.4` with `B` at `80` is a `B`). `letter` is `null` when `grade.status` is not `calculated` — `insufficient-data` and `unsupported` never carry a letter — when the setup has no cutoffs (in particular a points course with no confirmed setup can grade on total points with no scale to name it), and when the percentage sits below every saved cutoff while no saved cutoff is `0`: a scale without an `F at 0` has no lowest label to fall back on.
 
 - **Method**: `GET`
