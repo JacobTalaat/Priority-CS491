@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import type { SyllabusSuggestions } from "@/lib/syllabus-reader";
+import { buildSyllabusSetup, type SyllabusSetupInput } from "./syllabus-auto-setup";
+
+function suggestions(overrides: Partial<SyllabusSuggestions> = {}): SyllabusSuggestions {
+  return {
+    categories: [
+      { name: "Homework", weight: 30 },
+      { name: "Quizzes", weight: 20 },
+      { name: "Exams", weight: 50 },
+    ],
+    finalExamWeight: null,
+    cutoffs: { A: 90, B: 80 },
+    latePolicy: "10% off per day",
+    officeHours: "Tue 2-3pm",
+    contacts: [{ name: "Dr. Ruiz", role: "Instructor", email: "ruiz@example.edu" }],
+    unsupportedRules: [],
+    ...overrides,
+  } as SyllabusSuggestions;
+}
+
+function input(overrides: Partial<SyllabusSetupInput> = {}): SyllabusSetupInput {
+  return {
+    suggestions: suggestions(),
+    groups: [{ name: "Assignments", hasDropRules: false }],
+    assignments: [
+      { id: "a1", title: "Homework 1", pointsPossible: 10, groupName: "Assignments" },
+      { id: "a2", title: "Quiz 3", pointsPossible: 5, groupName: "Assignments" },
+      { id: "a3", title: "Midterm Exam", pointsPossible: 100, groupName: "Assignments" },
+    ],
+    ...overrides,
+  };
+}
+
+describe("buildSyllabusSetup", () => {
+  it("maps assignments by title when the Canvas group doesn't name a category", () => {
+    const built = buildSyllabusSetup(input());
+    expect(built).not.toBeNull();
+    expect(built!.categories).toEqual([
+      { name: "Homework", weight: 30 },
+      { name: "Quizzes", weight: 20 },
+      { name: "Exams", weight: 50 },
+    ]);
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Homework" },
+      { assignmentId: "a2", category: "Quizzes" },
+      { assignmentId: "a3", category: "Exams" },
+    ]);
+    expect(built!.finalExamWeight).toBe(0);
+    expect(built!.cutoffs).toEqual({ A: 90, B: 80 });
+    expect(built!.classDetails).toMatchObject({
+      officeHours: "Tue 2-3pm",
+      latePolicy: "10% off per day",
+      contacts: "Dr. Ruiz (Instructor) ruiz@example.edu",
+    });
+  });
+
+  it("prefers the Canvas group over the title", () => {
+    const built = buildSyllabusSetup(
+      input({ assignments: [{ id: "a1", title: "Exam review worksheet", pointsPossible: 10, groupName: "Homework" }] }),
+    );
+    expect(built!.assignmentMappings).toEqual([{ assignmentId: "a1", category: "Homework" }]);
+  });
+
+  it("picks the more specific category when two fit a title", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Exams", weight: 60 },
+            { name: "Final Exam", weight: 40 },
+          ],
+        }),
+        assignments: [
+          { id: "a1", title: "Final Exam", pointsPossible: 100, groupName: null },
+          { id: "a2", title: "Exam 1", pointsPossible: 100, groupName: null },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Final Exam" },
+      { assignmentId: "a2", category: "Exams" },
+    ]);
+  });
+
+  it("gives up when an assignment worth points fits no category", () => {
+    expect(
+      buildSyllabusSetup(
+        input({ assignments: [{ id: "a1", title: "Lab 2", pointsPossible: 10, groupName: "Labs" }] }),
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves out an unplaced assignment worth no points", () => {
+    const built = buildSyllabusSetup(
+      input({
+        assignments: [
+          { id: "a1", title: "Homework 1", pointsPossible: 10, groupName: null },
+          { id: "a2", title: "Roll call", pointsPossible: 0, groupName: null },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([{ assignmentId: "a1", category: "Homework" }]);
+  });
+
+  it("gives up on a tie between equally specific categories", () => {
+    expect(
+      buildSyllabusSetup(
+        input({ assignments: [{ id: "a1", title: "Homework quiz", pointsPossible: 10, groupName: null }] }),
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["a missing weight", { categories: [{ name: "Homework", weight: null }, { name: "Exams", weight: 100 }] }],
+    ["weights that don't total 100", { categories: [{ name: "Homework", weight: 30 }, { name: "Exams", weight: 50 }] }],
+    ["a separate final exam weight", { finalExamWeight: 20 }],
+    ["an unsupported rule", { unsupportedRules: ["Lowest quiz dropped"] }],
+    ["no categories", { categories: [] }],
+    ["two categories that read the same", { categories: [{ name: "Quiz", weight: 50 }, { name: "Quizzes", weight: 50 }] }],
+  ])("gives up on %s", (_label, overrides) => {
+    expect(buildSyllabusSetup(input({ suggestions: suggestions(overrides as Partial<SyllabusSuggestions>) }))).toBeNull();
+  });
+
+  it("gives up when a Canvas group drops scores", () => {
+    expect(buildSyllabusSetup(input({ groups: [{ name: "Assignments", hasDropRules: true }] }))).toBeNull();
+  });
+
+  it("drops cutoffs that don't validate instead of the whole setup", () => {
+    const built = buildSyllabusSetup(input({ suggestions: suggestions({ cutoffs: { A: 190 } }) }));
+    expect(built).not.toBeNull();
+    expect(built!.cutoffs).toEqual({});
+  });
+});

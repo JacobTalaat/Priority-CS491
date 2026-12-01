@@ -14,6 +14,7 @@ import {
   gradeSummary,
   scoreText,
   shareText,
+  weightedNote,
 } from "@/lib/class-page";
 import { describeFinalExamResult } from "@/lib/final-exam-solver";
 import { useShowGrades } from "@/lib/grades-visibility";
@@ -213,7 +214,7 @@ function GradeOverview({
         {summary.detail ? <p className={styles.muted}>{summary.detail}</p> : null}
         <p className={styles.muted}>
           {weighted
-            ? "Weighted by the grade setup you confirmed."
+            ? weightedNote(grade.setupSource)
             : grade.setupConfirmed
               ? "Based on total points, because your grade setup has no category weights."
               : "Based on total points until you confirm a grade setup."}

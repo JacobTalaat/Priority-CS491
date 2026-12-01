@@ -81,7 +81,7 @@ struct ClassDetailView: View {
                         }
                     }
                     Text(data.engine == "weighted"
-                         ? "Weighted by the grade setup you confirmed."
+                         ? ClassFormat.weightedNote(source: data.setupSource)
                          : "Based on total points, not weights.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
