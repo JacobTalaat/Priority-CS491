@@ -72,3 +72,24 @@ export function getCourseGrade(courseId: string) {
     token: getToken(),
   });
 }
+
+// POST /api/courses/[courseId]/grade/what-if
+// A stateless hypothetical: a score for one ungraded assignment, answered with
+// the grade that would result. Nothing is saved.
+export type CourseWhatIfResponse = {
+  percentage: number;
+  letter: string | null;
+  // Where letter sits in the class's scale, for its color.
+  letterTier?: LetterTier | null;
+  // True when other counted work has no grade yet; that work is left out of
+  // the number, so the real grade can move as it comes in.
+  otherWorkPending: boolean;
+};
+
+export function getCourseWhatIf(courseId: string, assignmentId: string, score: number) {
+  return apiRequest<CourseWhatIfResponse>(`/api/courses/${encodeURIComponent(courseId)}/grade/what-if`, {
+    method: "POST",
+    body: { assignmentId, score },
+    token: getToken(),
+  });
+}

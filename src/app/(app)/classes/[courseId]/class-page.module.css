@@ -106,6 +106,51 @@
   border-top: 1px solid var(--divider);
 }
 
+/* The what-if form reads like the weights page's pickers: one field per row,
+   narrow enough to keep the hypothetical result beside it on wide screens. */
+.whatIfForm {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 420px;
+}
+
+.whatIfField {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+
+.whatIfLabel {
+  color: var(--secondary);
+  font-size: 14px;
+}
+
+.whatIfSelect {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 16px;
+}
+
+.whatIfSelect:focus-visible {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+.whatIfResult {
+  display: grid;
+  gap: 6px;
+}
+
+.whatIfLine {
+  font-size: 15px;
+}
+
 .detailRow {
   display: grid;
   grid-template-columns: minmax(120px, 160px) 1fr;

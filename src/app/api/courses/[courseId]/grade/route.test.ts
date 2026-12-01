@@ -40,7 +40,7 @@ const EXPECTED_SELECT = {
     select: {
       id: true,
       pointsPossible: true,
-      grade: { select: { score: true } },
+      grade: { select: { score: true, excused: true } },
     },
     orderBy: [{ title: "asc" }, { id: "asc" }],
   },

@@ -2072,6 +2072,67 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
 }
 ```
 
+### `POST /api/courses/[courseId]/grade/what-if`
+
+Answers a hypothetical: what percentage and letter would the course grade be if one ungraded assignment that counts toward the grade came back with a given score? The route is stateless — it only ever reads the course (the same ownership and `isCurrent` checks as `GET /api/courses/[courseId]/grade`), substitutes the hypothetical score in memory the way the final exam solver does, and asks the same grade engine, so the answer can never disagree with the real grade. Nothing is saved, and the manual grades route is not used. The student's saved grades and the real grade are untouched; the current grade may be "not calculated yet" (nothing graded enough), and the hypothetical is still answered, because the target's own score gives the engine something to grade.
+
+Like the final exam tool, the answer assumes every other ungraded assignment keeps counting the way the engine counts it today: ungraded work is left out of both earned and possible points, so `otherWorkPending` is `true` when other counted work has no grade yet and the real grade can move as it comes in.
+
+- **Method**: `POST`
+- **Path**: `/api/courses/[courseId]/grade/what-if`
+
+**Request**
+
+JSON body with:
+
+- `assignmentId` (string) — an assignment belonging to this course.
+- `score` (number) — the hypothetical score. It must be a finite number from 0 to the assignment's `pointsPossible`; anything else is rejected with `400`.
+
+```bash
+curl -i -X POST http://localhost:3000/api/courses/course-id/grade/what-if \
+  -H "Authorization: Bearer opaque-bearer-token" \
+  -H "Content-Type: application/json" \
+  -d '{"assignmentId":"assignment-id","score":45}'
+```
+
+**Response**
+
+`200` — the grade the hypothetical score would give, with the letter from the saved cutoffs and where it sits in the class's scale (`letterTier`, as for `letterTier` on the grade response):
+
+```json
+{
+  "percentage": 86,
+  "letter": "B",
+  "letterTier": "good",
+  "otherWorkPending": false
+}
+```
+
+`404` — the course is not a current course belonging to the student, or the assignment is not in that course:
+
+```json
+{
+  "error": "Assignment not found in this course."
+}
+```
+
+`400` — the body is not JSON, `assignmentId` is missing or empty, `score` is not a finite number, or `score` sits outside 0 to `pointsPossible`:
+
+```json
+{
+  "error": "Enter a score from 0 to 50."
+}
+```
+
+`409` — the question is refused with a reason instead of a number. `reason` is one of: `unsupported-rule` (the saved setup carries a rule no engine can express, in a weighted or a points course — the same refusal the course grade itself gets), `excused` (the assignment's grade is marked excused), `already-graded` (the assignment already has a real score; a hypothetical must never override it), `not-counted` (a score on the assignment could not move the grade: it is unmapped in a weighted course, or mapped to a category that carries no weight), `not-gradable` (`pointsPossible` is not a positive finite number), or `negative-score` / `non-finite-result` / `insufficient-data` (the grade engine refused the hypothetical grade for the same reason it would refuse the real one):
+
+```json
+{
+  "error": "This assignment is already graded, so there is nothing to try.",
+  "reason": "already-graded"
+}
+```
+
 ### `POST /api/assignments/[assignmentId]/plan`
 
 Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. The due date in the prompt is rendered in `America/New_York` campus time.

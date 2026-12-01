@@ -158,8 +158,9 @@ function roundToCents(value: number): number {
 
 // Whether a score on this assignment can move the grade under the chosen
 // engine: it needs points to be graded against and, in a weighted course, a
-// mapping to a category that carries weight.
-function countsTowardGrade(choice: GradeEngineChoice, assignment: GradeAssignment): boolean {
+// mapping to a category that carries weight. Shared with the what-if tool, so
+// both refuse the same assignments for the same reason.
+export function countsTowardGrade(choice: GradeEngineChoice, assignment: GradeAssignment): boolean {
   if (!Number.isFinite(assignment.pointsPossible) || assignment.pointsPossible <= 0) {
     return false;
   }
