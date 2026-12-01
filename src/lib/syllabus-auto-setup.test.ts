@@ -195,10 +195,19 @@ describe("buildSyllabusSetup", () => {
     "Late work drops 10% per day.",
     "Missing the lab drops a letter grade.",
     "Attendance is required; see the grading scale above.",
+    "Extra credit is added on top of the final grade.",
+    "Extra credit is excluded from the regular category weights.",
+    "No make-up exams without a documented excuse.",
   ])("keeps a policy-only rule (%s) as a note", (rule) => {
     const built = buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }));
     expect(built).not.toBeNull();
     expect(built!.classDetails.gradingNotes).toBe(rule);
+  });
+
+  it("leaves a rule it doesn't recognize as a policy note for the student to confirm", () => {
+    expect(
+      buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: ["Grades are finalized by committee."] }) })),
+    ).toBeNull();
   });
 
   it("keeps rules it can't calculate as notes instead of giving up", () => {
@@ -256,6 +265,12 @@ describe("buildSyllabusSetup", () => {
     "One quiz is excluded from the average.",
     "The final counts double.",
     "The midterm is curved.",
+    "The three smallest quiz scores are discarded.",
+    "Extra credit quizzes replace your lowest quiz.",
+    "Late homework with the top score counts double.",
+    "Participation grades are scaled to 10 points.",
+    "Exam grades are rounded up at .5.",
+    "Homework scores below 50 are removed from the average.",
   ])("leaves a rule that changes the math (%s) for the student to confirm", (rule) => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }))).toBeNull();
   });
