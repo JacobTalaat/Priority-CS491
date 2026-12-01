@@ -433,11 +433,39 @@ describe("ClassPageView", () => {
     );
   });
 
-  it("says nothing has been imported for the remaining work when the class has no assignments", () => {
+  it("says nothing has been imported for the remaining work when the result is not solved", () => {
+    const noCutoffs: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: { status: "no-cutoffs" },
+    };
     const html = renderToStaticMarkup(
-      <ClassPageView details={{ ...details, assignments: [] }} grade={{ ok: true, data: weightedGrade }} />,
+      <ClassPageView details={{ ...details, assignments: [] }} grade={{ ok: true, data: noCutoffs }} />,
     );
     expect(remainingSection(html)).toContain("No assignments imported for this class yet.");
+  });
+
+  it("shows a solved answer built only of missing categories when no assignments are imported", () => {
+    // Homework 60 and Final 40, both with no posted work, and no assignments
+    // imported: the grade is p*100, so A=90 needs 90% — a real answer, not
+    // the no-import placeholder.
+    const onlyMissing: CourseGradeResponse = {
+      ...weightedGrade,
+      remainingWork: {
+        status: "solved",
+        results: [{ letter: "A", status: "needed", percent: 90 }],
+        count: 0,
+        singleTitle: null,
+        missingCategories: ["Homework", "Final"],
+      },
+    };
+    const html = renderToStaticMarkup(
+      <ClassPageView details={{ ...details, assignments: [] }} grade={{ ok: true, data: onlyMissing }} />,
+    );
+    const section = remainingSection(html).replace(/&#x27;/g, "'");
+    expect(section).toContain("You need to average 90% on the rest for an A.");
+    expect(section).toContain("No ungraded assignments are in Canvas yet.");
+    expect(section).toContain("Homework and Final aren't in Canvas yet; they're counted at the same average.");
+    expect(section).not.toContain("No assignments imported for this class yet.");
   });
 
   it("goes quiet like the other grade figures while grades are hidden", () => {

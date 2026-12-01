@@ -322,6 +322,69 @@ describe("solveRemainingWork", () => {
     });
   });
 
+  it("leaves a scored zero-point bonus out of a missing category instead of dividing it by the stand-in", () => {
+    // Homework 60: hw-1 graded 100/100, hw-2 ungraded 100. Final 40 whose only
+    // mapped assignment is 10 points scored on 0 possible — pure bonus. Left
+    // in, the engines would divide the bonus by the synthetic's invented 100
+    // points and inflate the category by 10 (Need 80). Left out, the grade is
+    // 30 + 70p and the conservative answer stands: A=90 needs 85.8%.
+    const setup = makeSetup(
+      [
+        { name: "Homework", weight: 60 },
+        { name: "Final", weight: 40 },
+      ],
+      [
+        { assignmentId: "hw-1", category: "Homework" },
+        { assignmentId: "hw-2", category: "Homework" },
+        { assignmentId: "bonus-1", category: "Final" },
+      ],
+    );
+    const assignments = [
+      makeAssignment("hw-1", "Homework 1", 100, 100),
+      makeAssignment("hw-2", "Homework 2", 100),
+      makeAssignment("bonus-1", "Bonus points", 0, 10),
+    ];
+    const result = solve({ engine: "weighted", setup }, assignments, { A: 90 });
+
+    expect(result).toEqual({
+      status: "solved",
+      results: [{ letter: "A", status: "needed", percent: 85.8 }],
+      count: 1,
+      singleTitle: "Homework 2",
+      missingCategories: ["Final"],
+    });
+  });
+
+  it("keeps a scored zero-point bonus in a category that has posted work", () => {
+    // Homework 100: hw-1 graded 50/100, hw-2 ungraded 100, and bonus-1 worth
+    // 5 points on 0 possible. The category has posted work, so no synthetic
+    // is added and the bonus is counted exactly as the engine counts it: the
+    // grade is (55+100p)/2 = 27.5 + 50p, so B=70 needs 85%, not the 90% a
+    // dropped bonus would demand.
+    const setup = makeSetup(
+      [{ name: "Homework", weight: 100 }],
+      [
+        { assignmentId: "hw-1", category: "Homework" },
+        { assignmentId: "hw-2", category: "Homework" },
+        { assignmentId: "bonus-1", category: "Homework" },
+      ],
+    );
+    const assignments = [
+      makeAssignment("hw-1", "Homework 1", 100, 50),
+      makeAssignment("hw-2", "Homework 2", 100),
+      makeAssignment("bonus-1", "Bonus points", 0, 5),
+    ];
+    const result = solve({ engine: "weighted", setup }, assignments, { B: 70 });
+
+    expect(result).toEqual({
+      status: "solved",
+      results: [{ letter: "B", status: "needed", percent: 85 }],
+      count: 1,
+      singleTitle: "Homework 2",
+      missingCategories: [],
+    });
+  });
+
   it("solves with the synthetic categories alone when no real assignment is left", () => {
     // Homework 60 fully graded (hw-1 100/100) plus Final 40 with nothing
     // mapped: the grade is 60 + 40p, so A=90 needs 75% and B=60 is secured at
@@ -345,6 +408,28 @@ describe("solveRemainingWork", () => {
       count: 0,
       singleTitle: null,
       missingCategories: ["Final"],
+    });
+  });
+
+  it("solves with synthetics alone when nothing at all is posted in Canvas", () => {
+    // Homework 60 and Final 40, neither with any mapped assignment and no
+    // assignments imported: the grade is p*100, so A=90 needs 90%, and the
+    // status is solved with a count of 0.
+    const setup = makeSetup(
+      [
+        { name: "Homework", weight: 60 },
+        { name: "Final", weight: 40 },
+      ],
+      [],
+    );
+    const result = solve({ engine: "weighted", setup }, [], { A: 90 });
+
+    expect(result).toEqual({
+      status: "solved",
+      results: [{ letter: "A", status: "needed", percent: 90 }],
+      count: 0,
+      singleTitle: null,
+      missingCategories: ["Homework", "Final"],
     });
   });
 

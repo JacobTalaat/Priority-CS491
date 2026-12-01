@@ -239,6 +239,25 @@ export function buildRemainingWorkCourse(
     pointsPossible: 100,
   }));
 
+  // A scored zero-point assignment mapped into a missing category is pure
+  // bonus the engines would divide by the synthetic's invented 100 points, so
+  // its score is left out of the in-memory course: the missing weight is
+  // answered at the same average alone. A bonus in a category that has posted
+  // work is untouched — the engine counts it exactly as it does today.
+  const bonusIdsInMissing = new Set(
+    setup
+      ? setup.assignmentMappings
+          .filter((mapping) => {
+            if (!missingCategories.includes(mapping.category)) {
+              return false;
+            }
+            const points = assignmentsById.get(mapping.assignmentId)?.pointsPossible;
+            return !(typeof points === "number" && Number.isFinite(points) && points > 0);
+          })
+          .map((mapping) => mapping.assignmentId)
+      : [],
+  );
+
   // A copy of the setup that maps each synthetic into its category, so the
   // engines weigh the missing work exactly once at its category's weight.
   const gradingSetup: GradeSetupPayload | null = setup
@@ -258,9 +277,10 @@ export function buildRemainingWorkCourse(
     at: (fraction: number) => [
       ...assignments.map((assignment) => {
         const counted = remainingById.get(assignment.id);
-        return counted
-          ? { ...assignment, grade: { ...assignment.grade, score: counted.pointsPossible * fraction } }
-          : assignment;
+        if (counted) {
+          return { ...assignment, grade: { ...assignment.grade, score: counted.pointsPossible * fraction } };
+        }
+        return bonusIdsInMissing.has(assignment.id) ? { ...assignment, grade: null } : assignment;
       }),
       ...synthetics.map((synthetic) => ({
         ...synthetic,

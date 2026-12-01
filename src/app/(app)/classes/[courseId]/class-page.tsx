@@ -380,10 +380,11 @@ function RemainingWorkTool({
   if (!showGrades) {
     return <p className={styles.muted}>Grade hidden</p>;
   }
-  if (assignments.length === 0) {
-    return <p className={styles.muted}>No assignments imported for this class yet.</p>;
-  }
   if (remainingWork.status !== "solved" || remainingWork.results.length === 0) {
+    // Nothing has been imported yet, so there is genuinely nothing to solve.
+    if (assignments.length === 0) {
+      return <p className={styles.muted}>No assignments imported for this class yet.</p>;
+    }
     // Adding letter cutoffs, or counting the final's weight in a category,
     // happens on the grade setup page.
     const fixable =
