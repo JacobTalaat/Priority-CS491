@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { answerQuestion } from "@/lib/ask-classes";
+import { answerQuestion, isRecognizedQuestion } from "@/lib/ask-classes";
 import { logAskOutcome } from "@/lib/ask-log";
+import { DAILY_LIMITS, dailyLimitMessage, refundDailyUse, reserveDailyUse } from "@/lib/ai-daily-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
+  // A question that could never be answered is rejected before the reserve, so
+  // a blank or over-length ask cannot 429 or steal that day's last slot.
+  if (!isRecognizedQuestion(question)) {
+    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+  }
+
   if (hasCourseId) {
     const course = await prisma.course.findFirst({
       where: { id: courseId, userId: user.id, isCurrent: true },
@@ -45,11 +52,25 @@ export async function POST(request: Request) {
     }
   }
 
+  const reserve = await reserveDailyUse(user.id, "ask");
+  if (!reserve.allowed) {
+    return NextResponse.json(
+      { error: dailyLimitMessage("ask"), limit: DAILY_LIMITS.ask },
+      { status: 429, headers: { "Retry-After": String(reserve.retryAfterSeconds) } },
+    );
+  }
+
   const result = await answerQuestion({
     userId: user.id,
     question,
     courseId: hasCourseId ? courseId : undefined,
   });
+
+  // Our failures are free: an invalid question, the monthly cap, or any failed
+  // AI call gives the use back. Found and not-found answers both cost one.
+  if (!result.ok) {
+    await refundDailyUse(user.id, "ask", reserve.day);
+  }
 
   await logAskOutcome({
     userId: user.id,

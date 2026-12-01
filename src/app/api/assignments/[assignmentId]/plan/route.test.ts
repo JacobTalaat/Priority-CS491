@@ -7,6 +7,8 @@ const {
   mockPlanAssignment,
   mockPlanFindUnique,
   mockPlanUpsert,
+  mockQueryRaw,
+  mockExecuteRaw,
 } = vi.hoisted(() => ({
   mockVerifyAccessToken: vi.fn(),
   mockUserFindUnique: vi.fn(),
@@ -14,6 +16,8 @@ const {
   mockPlanAssignment: vi.fn(),
   mockPlanFindUnique: vi.fn(),
   mockPlanUpsert: vi.fn(),
+  mockQueryRaw: vi.fn(),
+  mockExecuteRaw: vi.fn(),
 }));
 
 // The plan row the mocked database holds, shared by the cache read, the
@@ -26,6 +30,8 @@ vi.mock("@/lib/supabase", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $queryRaw: mockQueryRaw,
+    $executeRaw: mockExecuteRaw,
     user: { findUnique: mockUserFindUnique },
     assignment: { findFirst: mockAssignmentFindFirst },
     assignmentPlan: {
@@ -126,7 +132,127 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
       store.row = existing ? { ...existing, ...update } : { ...create };
       return store.row;
     });
+    // The daily quota is exercised through the real ai-daily-limit code: one
+    // row returned admits, no row refused.
+    mockQueryRaw.mockReset().mockResolvedValue([{ used: 1 }]);
+    mockExecuteRaw.mockReset().mockResolvedValue(1);
     store.row = null;
+  });
+
+  it("reserves one plan use before the AI is asked, and nothing else", async () => {
+    const response = await POST(postRequest(), context);
+    expect(response.status).toBe(200);
+    expect(mockQueryRaw).toHaveBeenCalledTimes(1);
+    expect(mockQueryRaw.mock.calls[0].slice(1).slice(0, 3)).toEqual(["user-1", expect.any(String), "plan"]);
+    // The reservation lands between the cache read and the AI call.
+    expect(mockQueryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPlanAssignment.mock.invocationCallOrder[0],
+    );
+    expect(mockExecuteRaw).not.toHaveBeenCalled();
+  });
+
+  it("a cache hit never reserves, not even when only tonight's hours change", async () => {
+    await POST(postRequest(), context);
+    expect(mockQueryRaw).toHaveBeenCalledTimes(1);
+    mockQueryRaw.mockClear();
+
+    const second = await POST(postRequest(), context);
+    expect(second.status).toBe(200);
+    const third = await POST(postRequest({ hoursAvailable: 4 }), context);
+    expect(third.status).toBe(200);
+    expect(mockQueryRaw).not.toHaveBeenCalled();
+    expect(mockPlanAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 429 with the day's limit, the clear message, and Retry-After, and never calls the AI", async () => {
+    mockQueryRaw.mockResolvedValue([]);
+    const response = await POST(postRequest(), context);
+    expect(response.status).toBe(429);
+    const retry = Number(response.headers.get("Retry-After"));
+    expect(Number.isInteger(retry)).toBe(true);
+    expect(retry).toBeGreaterThan(0);
+    expect(retry).toBeLessThanOrEqual(90000);
+    await expect(response.json()).resolves.toEqual({
+      error: "You've used today's 20 Plan tonight plans. You can plan more after midnight New York time.",
+      limit: 20,
+    });
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+    expect(mockPlanUpsert).not.toHaveBeenCalled();
+    // A refusal reserved nothing, so there is nothing to refund.
+    expect(mockExecuteRaw).not.toHaveBeenCalled();
+  });
+
+  it("a failed AI call refunds the reserved use, for a cap miss and an upstream failure alike", async () => {
+    mockPlanAssignment.mockResolvedValue({
+      ok: false,
+      error:
+        "Priority's AI budget for this month is used up, so it couldn't plan this assignment. Try again next month.",
+      capReached: true,
+    });
+    const capped = await POST(postRequest(), context);
+    expect(capped.status).toBe(503);
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
+    const reservedDay = mockQueryRaw.mock.calls[0].slice(1)[1] as string;
+    expect(mockExecuteRaw.mock.calls[0].slice(1)).toEqual(["user-1", reservedDay, "plan"]);
+
+    mockPlanAssignment.mockResolvedValue({
+      ok: false,
+      error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+      capReached: false,
+    });
+    mockQueryRaw.mockResolvedValue([{ used: 2 }]);
+    const failed = await POST(postRequest(), context);
+    expect(failed.status).toBe(502);
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves the reserved day across the refund: the day the reserve counted is the day refunded", async () => {
+    mockPlanAssignment.mockResolvedValue({
+      ok: false,
+      error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+      capReached: false,
+    });
+    await POST(postRequest(), context);
+    const refundValues = mockExecuteRaw.mock.calls[0].slice(1);
+    const reserveValues = mockQueryRaw.mock.calls[0].slice(1);
+    expect(refundValues).toEqual([reserveValues[0], reserveValues[1], reserveValues[2]]);
+  });
+
+  it("never consumes a use for an invalid body, a foreign assignment, or a missing session", async () => {
+    await POST(postRequest([1, 2]), context);
+    await POST(postRequest({ hoursAvailable: 0 }), context);
+    mockAssignmentFindFirst.mockResolvedValue(null);
+    await POST(postRequest(), context);
+    await POST(postRequest(undefined, false), context);
+    expect(mockQueryRaw).not.toHaveBeenCalled();
+    expect(mockPlanAssignment).not.toHaveBeenCalled();
+  });
+
+  it("joins followers on the leader's in-flight plan and refunds it exactly once when the leader's AI call fails", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockPlanAssignment.mockImplementation(async () => {
+      await gate;
+      return {
+        ok: false,
+        error: "Priority couldn't turn this assignment into steps right now. Try again in a little while.",
+        capReached: false,
+      };
+    });
+
+    const leader = POST(postRequest(), context);
+    const follower = POST(postRequest(), context);
+    await vi.waitFor(() => expect(mockPlanAssignment).toHaveBeenCalledTimes(1));
+    release();
+
+    const [leaderResponse, followerResponse] = await Promise.all([leader, follower]);
+    expect(leaderResponse.status).toBe(502);
+    expect(followerResponse.status).toBe(502);
+    // One reserve (leader only), one refund for the failed AI call.
+    expect(mockQueryRaw).toHaveBeenCalledTimes(1);
+    expect(mockExecuteRaw).toHaveBeenCalledTimes(1);
   });
 
   it("plans the authenticated student's assignment found through a current course, uncached on first call", async () => {
@@ -355,7 +481,23 @@ describe("GET /api/assignments/[assignmentId]/plan", () => {
     mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
     mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
     mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
+    mockQueryRaw.mockReset().mockResolvedValue([{ used: 1 }]);
+    mockExecuteRaw.mockReset().mockResolvedValue(1);
     store.row = null;
+  });
+
+  it("never consumes a plan use, saved plan or not", async () => {
+    await GET(getRequest(), context);
+    store.row = {
+      assignmentId: "assignment-1",
+      userId: "user-1",
+      steps: STEPS,
+      totalMinutes: 80,
+      inputHash: "abc",
+    };
+    await GET(getRequest(), context);
+    expect(mockQueryRaw).not.toHaveBeenCalled();
+    expect(mockExecuteRaw).not.toHaveBeenCalled();
   });
 
   it("returns the saved full plan", async () => {

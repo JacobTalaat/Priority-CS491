@@ -98,6 +98,8 @@ Answers a question about the student's classes using only the passages Priority 
 
 Logging: every question that reaches the answering step is stored against the student's account for the team's accuracy study. Each row keeps the question, the outcome (`found`, `not-found`, `failed`, or `cap-reached`), the answer when the outcome is `found`, the exact sources shown to the student for that answer, the course the question was scoped to, and the time. Rows are deleted with the account. Questions that produce a 502 or 503 response are recorded too; validation errors and questions for a course that is not the student's current course are not.
 
+Daily limit: each student can ask at most 30 `Ask my classes` questions per day, counted in `America/New_York` campus time so the limit resets at midnight there. Both a supported answer and a `found: false` response count as a use; a failed or monthly-cap-blocked call is refunded and costs nothing; a question that fails validation — a blank or over-length one answers `400` before the limit is even touched — or names a course that is not the student's current course never consumes a use. (The app-wide monthly AI budget is separate and still applies.)
+
 - **Method**: `POST`
 - **Path**: `/api/ask`
 
@@ -172,6 +174,15 @@ The `kind` is `syllabus`, `assignment`, or `class-details`. The `source` object 
 ```json
 {
   "error": "Current course not found."
+}
+```
+
+`429` — the student's 30 `Ask my classes` questions for this New York day are used up; the `Retry-After` header carries the number of seconds until the next midnight in New York, after which a question can be asked again:
+
+```json
+{
+  "error": "You've used today's 30 Ask my classes questions. You can ask again after midnight New York time.",
+  "limit": 30
 }
 ```
 
@@ -2055,6 +2066,8 @@ Asks the AI to break one of the student's current-course assignments into 3 to 7
 
 One AI call per assignment content: the plan is saved in full per student per assignment, together with a hash of a cache version plus the exact inputs it was made from (title, description, due date, and points). `hoursAvailable` is never part of the hash: the AI always plans the whole assignment without the tonight cap, and the response is then sliced for tonight locally. A request whose hash matches the saved plan is answered from the cache with `cached: true` and never reaches the AI — including requests that only change tonight's hours. A request whose hash does not match makes a new AI call whose plan replaces the saved one and answers `cached: false`. A failed AI call never touches the saved plan, and a saved plan that costs nothing to write back is returned even if saving it fails. Two requests that arrive at the same moment in the same server process for the same inputs share one AI call; a duplicate across server instances is rare and accepted — each student still gets a valid plan.
 
+Daily limit: each student can make at most 20 `Plan tonight` plans per day, counted in `America/New_York` campus time so the limit resets at midnight there. Only a request that actually reaches the AI consumes a use: a cache hit (including one that only changes tonight's hours) and every `GET` are free, and a failed AI call is refunded. Requests that fail validation (an invalid body or `hoursAvailable`) and assignments outside the student's current courses never consume a use either. (The app-wide monthly AI budget is separate and still applies.)
+
 For tonight, the steps are taken in order while the running total fits `hoursAvailable` (at most 12 hours, at least half an hour); the first step is always kept so tonight has somewhere to start even when it alone overruns. The whole plan stays in `planTotalMinutes` and what is left for later nights in `remainingSteps`. The saved plan's `totalMinutes` is the `hours` the `GET /api/today` ranking divides each item's grade share by, while the saved plan's hash still matches the assignment.
 
 - **Method**: `POST`
@@ -2132,6 +2145,15 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 ```json
 {
   "error": "Assignment not found."
+}
+```
+
+`429` — the student's 20 `Plan tonight` plans for this New York day are used up; the `Retry-After` header carries the number of seconds until the next midnight in New York, after which a plan can be requested again:
+
+```json
+{
+  "error": "You've used today's 20 Plan tonight plans. You can plan more after midnight New York time.",
+  "limit": 20
 }
 ```
 
