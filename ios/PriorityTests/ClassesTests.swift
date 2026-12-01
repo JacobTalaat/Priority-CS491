@@ -37,12 +37,12 @@ final class APIFake: APIRequesting {
 func gradeJSON(
     id: String = "c1", grade: String, letter: String = "null", confirmed: Bool = true,
     engine: String = "weighted", breakdown: String = "[]", source: String = #""student""#,
-    progress: String = "null"
+    progress: String = "null", finalExam: String = #"{"status":"no-final"}"#
 ) -> String {
     """
     {"course":{"id":"\(id)","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},
      "setupConfirmed":\(confirmed),"setupSource":\(source),"engine":"\(engine)","letter":\(letter),"grade":\(grade),
-     "breakdown":\(breakdown),"progress":\(progress),"finalExam":{"status":"no-final"},"shares":[]}
+     "breakdown":\(breakdown),"progress":\(progress),"finalExam":\(finalExam),"shares":[]}
     """
 }
 
@@ -191,6 +191,24 @@ final class ClassDetailModelTests: XCTestCase {
         await model.load()
         XCTAssertEqual(model.phase, .problem(ScreenProblem(title: ClassDetailModel.loadFailedTitle, message: ScreenProblem.serverTrouble)))
     }
+
+    func testABrokenFinalExamKeepsTheClass() async {
+        let api = APIFake()
+        api.set(key, gradeJSON(
+            grade: #"{"status":"calculated","percentage":80}"#,
+            letter: #""B""#,
+            breakdown: #"[{"category":"Homework","weight":40,"percentage":80,"pointsEarned":80,"pointsPossible":100,"gradedCount":1,"ungradedCount":0}]"#,
+            finalExam: #"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"later"}]}"#
+        ))
+        let model = ClassDetailModel(courseId: "c1", api: api)
+        await model.load()
+        guard case .ready(let data) = model.phase else { return XCTFail("class was dropped") }
+        XCTAssertEqual(data.course.name, "Algorithms")
+        XCTAssertEqual(data.grade, .calculated(80))
+        XCTAssertEqual(data.breakdown.map(\.category), ["Homework"])
+        XCTAssertEqual(data.finalExam, .unavailable)
+        XCTAssertEqual(ClassFormat.finalExamSection(data.finalExam), .unavailable)
+    }
 }
 
 final class ClassFormatTests: XCTestCase {
@@ -274,5 +292,289 @@ final class ClassFormatTests: XCTestCase {
         XCTAssertEqual(ClassFormat.editURL(website: site, courseId: "a&b=c+d")?.absoluteString,
                        "http://localhost:3000/weights?course=a%26b%3Dc%2Bd")
         XCTAssertNil(ClassFormat.editURL(website: nil, courseId: "c1"))
+    }
+
+    // The sentences in describeFinalExamResult, finalExamRows and
+    // finalExamOutOfReachNotice (src/lib/final-exam-solver.ts, src/lib/class-page.ts).
+    func testFinalExamWordingMatchesTheWebsite() {
+        let rows = section(#"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"needed","score":78.5,"percent":78.5},{"letter":"B","status":"secured"},{"letter":"C","status":"unknown"},{"letter":"A+","status":"out-of-reach","best":87.2}]}"#)
+        guard case .solved(let notice, let lines, let pending) = rows else { return XCTFail("not solved") }
+        XCTAssertNil(notice)
+        XCTAssertFalse(pending)
+        XCTAssertEqual(lines.map(\.letter), ["A", "B", "C", "A+"])
+        XCTAssertEqual(lines.map(\.sentence), [
+            "You need 78.5% on the final for an A.",
+            "You have a B secured even with a 0 on the final.",
+            "We can't tell yet what you would need on the final for a C.",
+            "An A+ is out of reach: a perfect final brings you to 87.2%.",
+        ])
+        XCTAssertEqual(lines.map(\.badge), ["Need 78.5%", "Secured", "Can't tell yet", "Out of reach"])
+
+        XCTAssertEqual(
+            section(#"{"status":"solved","otherWorkPending":false,"results":[{"letter":"C","status":"needed","score":48.01,"percent":48}]}"#),
+            .solved(notice: nil, rows: [.init(
+                letter: "C", sentence: "You need 48% on the final for a C.", badge: "Need 48%"
+            )], otherWorkPending: false)
+        )
+        XCTAssertEqual(
+            section(#"{"status":"solved","otherWorkPending":true,"results":[{"letter":"C","status":"secured"}]}"#),
+            .solved(notice: nil, rows: [.init(
+                letter: "C",
+                sentence: "You have a C secured even with a 0 on the final if your other grades stay where they are.",
+                badge: "Secured"
+            )], otherWorkPending: true)
+        )
+        XCTAssertEqual(ClassFormat.otherWorkPendingNote, "Other work in this class isn\u{2019}t graded yet, so these numbers can move as those grades come in.")
+
+        let held = " if your other grades stay where they are"
+        XCTAssertEqual(
+            section(#"{"status":"solved","otherWorkPending":true,"results":[{"letter":"A","status":"out-of-reach","best":87.36},{"letter":"B","status":"needed","score":64,"percent":64},{"letter":"C","status":"secured"}]}"#),
+            .solved(
+                notice: "An A is out of reach\(held): a perfect final brings you to 87.3%. You need 64% on the final for a B\(held).",
+                rows: [
+                    .init(letter: "A", sentence: "An A is out of reach\(held): a perfect final brings you to 87.3%.", badge: "Out of reach"),
+                    .init(letter: "B", sentence: "You need 64% on the final for a B\(held).", badge: "Need 64%"),
+                    .init(letter: "C", sentence: "You have a C secured even with a 0 on the final\(held).", badge: "Secured"),
+                ],
+                otherWorkPending: true
+            )
+        )
+        XCTAssertEqual(
+            section(#"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A-","status":"out-of-reach","best":85}]}"#),
+            .solved(
+                notice: "An A- is out of reach: a perfect final brings you to 85%.",
+                rows: [.init(letter: "A-", sentence: "An A- is out of reach: a perfect final brings you to 85%.", badge: "Out of reach")],
+                otherWorkPending: false
+            )
+        )
+        XCTAssertEqual(
+            section(#"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"out-of-reach","best":89.96}]}"#),
+            .solved(
+                notice: "An A is out of reach: a perfect final brings you to 89.9%.",
+                rows: [.init(letter: "A", sentence: "An A is out of reach: a perfect final brings you to 89.9%.", badge: "Out of reach")],
+                otherWorkPending: false
+            )
+        )
+
+        assertMessage(
+            #"{"status":"no-final"}"#,
+            "If your final is a Canvas assignment, pick it in the grade setup to see the score you need on it.",
+            needsSetup: true
+        )
+        assertMessage(
+            #"{"status":"final-not-gradable"}"#,
+            "The final exam has no points to grade against, so we can't tell what you would need.",
+            needsSetup: false
+        )
+        assertMessage(
+            #"{"status":"already-graded"}"#,
+            "Your final exam is already graded, so there is nothing left to aim for on it.",
+            needsSetup: false
+        )
+        assertMessage(
+            #"{"status":"final-not-counted"}"#,
+            "Your final exam isn't counted in your grade setup yet. Give it its own category with its weight to see what you need on it.",
+            needsSetup: true
+        )
+        assertMessage(
+            #"{"status":"unsupported"}"#,
+            "This class has a grading rule (like a dropped score, curve, or late penalty) that Priority can't grade yet.",
+            needsSetup: false
+        )
+        assertMessage(
+            #"{"status":"solved","results":[],"otherWorkPending":false}"#,
+            "No letter grades are set up for this class, so there is nothing to aim for yet.",
+            needsSetup: false
+        )
+        XCTAssertEqual(ClassFormat.openGradeSetup, "Open Grade setup on the website.")
+        XCTAssertEqual(ClassFormat.finalExamUnavailable, "What you need on the final isn't available.")
+    }
+
+    func testEveryFinalExamResultKindDecodes() {
+        let parsed = parseFinal(#"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"needed","score":96.67,"percent":96.7},{"letter":"B","status":"secured"},{"letter":"C","status":"out-of-reach","best":69.2},{"letter":"D","status":"unknown"}]}"#)
+        XCTAssertEqual(parsed?.finalExam, .solved(results: [
+            .needed(letter: "A", score: 96.67, percent: 96.7),
+            .secured(letter: "B"),
+            .outOfReach(letter: "C", best: 69.2),
+            .unknown(letter: "D"),
+        ], otherWorkPending: false))
+        XCTAssertEqual(parsed?.grade, .calculated(80))
+        XCTAssertEqual(parseFinal(#"{"status":"no-final"}"#)?.finalExam, .noFinal)
+        XCTAssertEqual(parseFinal(#"{"status":"final-not-gradable"}"#)?.finalExam, .notGradable)
+        XCTAssertEqual(parseFinal(#"{"status":"already-graded"}"#)?.finalExam, .alreadyGraded)
+        XCTAssertEqual(parseFinal(#"{"status":"final-not-counted"}"#)?.finalExam, .notCounted)
+        XCTAssertEqual(parseFinal(#"{"status":"unsupported"}"#)?.finalExam, .unsupported)
+    }
+
+    // Number(value.toFixed(1)) on the exact binary value. Ties go up, so 71.25 is 71.3,
+    // while 71.35's binary value is closer to 71.3. 99.95 is 100, matching node.
+    func testNeededPercentMatchesJavaScriptToFixed() {
+        let rows: [(Double, String)] = [
+            (71.25, "71.3"),
+            (71.35, "71.3"),
+            (71.45, "71.5"),
+            (71.05, "71"),
+            (0.05, "0.1"),
+            (71.75, "71.8"),
+            (100, "100"),
+            (99.95, "100"),
+        ]
+        for (value, text) in rows {
+            let shown = ClassFormat.finalExamSection(.solved(
+                results: [.needed(letter: "B", score: 1, percent: value)],
+                otherWorkPending: false
+            ))
+            guard case .solved(_, let lines, _) = shown else { return XCTFail("not solved for \(value)") }
+            XCTAssertEqual(lines.first?.sentence, "You need \(text)% on the final for a B.", "\(value)")
+            XCTAssertEqual(lines.first?.badge, "Need \(ClassFormat.percent(value))", "\(value)")
+        }
+    }
+
+    // Number(value.toFixed(1)) from node, for 20 values. Includes x.x5 ties and -0.04.
+    func testOneDecimalTableMatchesNode() {
+        let table: [(Double, String)] = [
+            (-0.04, "0"),
+            (0, "0"),
+            (0.05, "0.1"),
+            (0.15, "0.1"),
+            (1.05, "1.1"),
+            (1.25, "1.3"),
+            (8.05, "8.1"),
+            (12.5, "12.5"),
+            (48, "48"),
+            (63.4, "63.4"),
+            (71.05, "71"),
+            (71.25, "71.3"),
+            (71.35, "71.3"),
+            (71.45, "71.5"),
+            (71.75, "71.8"),
+            (78.51, "78.5"),
+            (87.2, "87.2"),
+            (99.95, "100"),
+            (100, "100"),
+            (130, "130"),
+        ]
+        for (value, text) in table {
+            let shown = ClassFormat.finalExamSection(.solved(
+                results: [.needed(letter: "B", score: 1, percent: value)],
+                otherWorkPending: false
+            ))
+            guard case .solved(_, let lines, _) = shown else { return XCTFail("not solved for \(value)") }
+            XCTAssertEqual(lines.first?.sentence, "You need \(text)% on the final for a B.", "\(value)")
+        }
+    }
+
+    // Math.floor(value * 10) / 10, toward -infinity, including negatives.
+    func testBestGradeFloorsLikeJavaScript() {
+        let rows: [(Double, String)] = [
+            (71.25, "71.2"),
+            (87.36, "87.3"),
+            (89.96, "89.9"),
+            (-1.25, "-1.3"),
+            (-0.05, "-0.1"),
+            (-71.25, "-71.3"),
+            (-1.2, "-1.2"),
+        ]
+        for (value, text) in rows {
+            let shown = ClassFormat.finalExamSection(.solved(
+                results: [.outOfReach(letter: "B", best: value)],
+                otherWorkPending: false
+            ))
+            guard case .solved(_, let lines, _) = shown else { return XCTFail("not solved for \(value)") }
+            XCTAssertEqual(lines.first?.sentence, "A B is out of reach: a perfect final brings you to \(text)%.", "\(value)")
+        }
+    }
+
+    func testHugeFinalExamNumbersLeaveTheClassAndDoNotCrash() {
+        let payloads = [
+            #"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"needed","score":10,"percent":1e18}]}"#,
+            #"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"out-of-reach","best":1e18}]}"#,
+            #"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"out-of-reach","best":-1e18}]}"#,
+            #"{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"needed","score":1e300,"percent":50}]}"#,
+        ]
+        for payload in payloads {
+            guard let parsed = parseFinal(payload) else { return XCTFail("class payload was rejected: \(payload)") }
+            XCTAssertEqual(parsed.course.name, "Algorithms", payload)
+            XCTAssertEqual(parsed.grade, .calculated(80), payload)
+            XCTAssertEqual(parsed.finalExam, .unavailable, payload)
+            XCTAssertEqual(ClassFormat.finalExamSection(parsed.finalExam), .unavailable, payload)
+        }
+        // A finite value that never reaches the decoder still has to print.
+        let huge = ClassFormat.finalExamSection(.solved(
+            results: [
+                .needed(letter: "A", score: 1, percent: 1e18),
+                .outOfReach(letter: "B", best: 1e18),
+                .outOfReach(letter: "C", best: -1e18),
+            ],
+            otherWorkPending: false
+        ))
+        guard case .solved(_, let lines, _) = huge else { return XCTFail("huge values trapped") }
+        XCTAssertEqual(lines.count, 3)
+    }
+
+    func testGradeSetupReplacesTheDuplicateWebsiteLink() {
+        XCTAssertFalse(ClassFormat.showsWebsiteEdit(.noFinal))
+        XCTAssertFalse(ClassFormat.showsWebsiteEdit(.notCounted))
+        XCTAssertTrue(ClassFormat.showsWebsiteEdit(.alreadyGraded))
+        XCTAssertTrue(ClassFormat.showsWebsiteEdit(.notGradable))
+        XCTAssertTrue(ClassFormat.showsWebsiteEdit(.unsupported))
+        XCTAssertTrue(ClassFormat.showsWebsiteEdit(.unavailable))
+        XCTAssertTrue(ClassFormat.showsWebsiteEdit(.solved(results: [], otherWorkPending: false)))
+        XCTAssertTrue(ClassFormat.showsWebsiteEdit(.solved(results: [.secured(letter: "A")], otherWorkPending: false)))
+    }
+
+    func testABadFinalExamLeavesTheRestOfTheClass() {
+        let head = """
+        {"course":{"id":"c1","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},\
+        "setupConfirmed":true,"engine":"weighted","letter":"B","grade":{"status":"calculated","percentage":80},\
+        "breakdown":[{"category":"Homework","weight":100,"percentage":80,"pointsEarned":80,"pointsPossible":100,"gradedCount":1,"ungradedCount":0}]
+        """
+        let tails = [
+            "",
+            #","finalExam":null"#,
+            #","finalExam":"nope""#,
+            #","finalExam":[]"#,
+            #","finalExam":{"status":"brand-new"}"#,
+            #","finalExam":{"status":"solved","otherWorkPending":false,"results":[{"letter":"B","status":"imaginary"}]}"#,
+            #","finalExam":{"status":"solved","results":[{"letter":"B","status":"secured"}]}"#,
+            #","finalExam":{"status":"solved","otherWorkPending":false,"results":[{"letter":"A","status":"needed","percent":90}]}"#,
+            #","finalExam":{"status":"solved","otherWorkPending":false,"results":[{"status":"secured"}]}"#,
+            #","finalExam":{"status":"solved","otherWorkPending":"yes","results":[]}"#,
+            #","finalExam":{"status":"needed","letter":"A","score":1,"percent":1}"#,
+        ]
+        for tail in tails {
+            guard let parsed = ClassGradeResponse.parse(Data((head + tail + "}").utf8)) else {
+                return XCTFail("class payload was rejected: \(tail)")
+            }
+            XCTAssertEqual(parsed.course.name, "Algorithms", tail)
+            XCTAssertEqual(parsed.grade, .calculated(80), tail)
+            XCTAssertEqual(parsed.breakdown.first?.category, "Homework", tail)
+            XCTAssertEqual(parsed.finalExam, .unavailable, tail)
+            XCTAssertEqual(ClassFormat.finalExamSection(parsed.finalExam), .unavailable, tail)
+        }
+    }
+
+    private func parseFinal(_ finalExam: String) -> ClassGradeResponse? {
+        ClassGradeResponse.parse(Data(gradeJSON(
+            grade: #"{"status":"calculated","percentage":80}"#, letter: #""B""#, finalExam: finalExam
+        ).utf8))
+    }
+
+    private func section(_ finalExam: String) -> ClassFormat.FinalExamSection {
+        guard let exam = parseFinal(finalExam)?.finalExam else {
+            XCTFail("final exam did not decode")
+            return .unavailable
+        }
+        return ClassFormat.finalExamSection(exam)
+    }
+
+    private func assertMessage(
+        _ finalExam: String, _ text: String, needsSetup: Bool, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        guard case .message(let got, let setup) = section(finalExam) else {
+            return XCTFail("expected a message", file: file, line: line)
+        }
+        XCTAssertEqual(got, text, file: file, line: line)
+        XCTAssertEqual(setup, needsSetup, file: file, line: line)
     }
 }
