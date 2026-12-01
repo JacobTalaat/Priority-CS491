@@ -48,6 +48,13 @@ export function markDone(assignmentId: string, shown: ShownItem, requestId: stri
   );
 }
 
+export function skipItem(assignmentId: string, shown: ShownItem, requestId: string) {
+  return apiRequest<{ assignmentId: string; status: string }>(
+    `/api/today/items/${encodeURIComponent(assignmentId)}/skip`,
+    { method: "POST", token: getToken(), body: shown, headers: actionHeaders(requestId) },
+  );
+}
+
 export function undoItem(assignmentId: string, requestId: string) {
   return apiRequest<{ assignmentId: string; undone: boolean }>(
     `/api/today/items/${encodeURIComponent(assignmentId)}`,

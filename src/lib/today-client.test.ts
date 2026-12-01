@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getToday, markDone, undoItem } from "./today-client";
+import { getToday, markDone, skipItem, undoItem } from "./today-client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -46,6 +46,24 @@ describe("today list client", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/today/items/a%201/done",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          "X-Priority-Client": "web",
+          "X-Priority-Request-Id": "req-1",
+        }),
+        body: JSON.stringify({ rank: 2, listGeneratedAt: "2026-10-29T20:00:00.000Z" }),
+      }),
+    );
+  });
+
+  it("skips with the item position and request identity", async () => {
+    const { fetchMock } = stubFetch();
+
+    await skipItem("a 1", { rank: 2, listGeneratedAt: "2026-10-29T20:00:00.000Z" }, "req-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/today/items/a%201/skip",
       expect.objectContaining({
         method: "POST",
         headers: expect.objectContaining({

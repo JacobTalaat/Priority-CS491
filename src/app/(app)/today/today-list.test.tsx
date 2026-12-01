@@ -13,6 +13,7 @@ const { mockGetToday, mockReadTodayHours, mockSaveTodayHours } = vi.hoisted(() =
 vi.mock("@/lib/today-client", () => ({
   getToday: mockGetToday,
   markDone: vi.fn(),
+  skipItem: vi.fn(),
   undoItem: vi.fn(),
 }));
 
@@ -120,6 +121,30 @@ describe("TodayItems", () => {
     );
     expect(html).toContain("Overdue, was due Tue, Oct 27");
     expect(html).not.toContain("of grade");
+  });
+
+  it("offers Not tonight next to Done on every row, named by the item title", () => {
+    const html = renderToStaticMarkup(
+      <TodayItems
+        items={[
+          item({ overdue: true }),
+          item({ rank: 2, assignmentId: "a2", title: "Lab 3" }),
+        ]}
+        onAction={() => {}}
+      />,
+    );
+    expect(html).toContain('aria-label="Not tonight: Problem Set 4"');
+    expect(html).toContain('aria-label="Not tonight: Lab 3"');
+    expect(html).toContain(">Not tonight</button>");
+    expect(html).toContain(">Done</button>");
+    // Not tonight sits beside Done, before it in the row.
+    expect(html.indexOf("Not tonight")).toBeLessThan(html.indexOf(">Done</button>"));
+  });
+
+  it("shows no action buttons when actions are not wired up", () => {
+    const html = renderToStaticMarkup(<TodayItems items={[item({})]} />);
+    expect(html).not.toContain("Not tonight");
+    expect(html).not.toContain(">Done</button>");
   });
 
   it("shows a friendly empty state and links to classes when there are no open items", () => {

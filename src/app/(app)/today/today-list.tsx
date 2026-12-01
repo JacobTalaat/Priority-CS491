@@ -4,13 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { AskMyClasses } from "@/components/ask/ask-my-classes";
 import { Button, ButtonLink, Input, Notice, PageHeader } from "@/components/ui";
-import { getToday, markDone, undoItem } from "@/lib/today-client";
+import { getToday, markDone, skipItem, undoItem } from "@/lib/today-client";
 import type { TodayItem, TodayResponse } from "@/lib/today-client";
 import { isValidTodayHours, readTodayHours, saveTodayHours } from "@/lib/today-hours";
 import { boundaryTag, dueLabel, shareLabel } from "@/lib/today-list";
 import styles from "./today.module.css";
 
-// How long "Undo" stays on screen after marking something done.
+// How long "Undo" stays on screen after marking something done or skipping it.
 export const UNDO_MS = 6000;
 
 type LoadState =
@@ -18,16 +18,19 @@ type LoadState =
   | { status: "error"; message: string }
   | { status: "ready"; data: TodayResponse };
 
-// The item just marked done, so Undo can reverse it while the bar is up.
-type UndoState = { item: TodayItem };
+// The two row actions a student can take from the list.
+export type TodayItemAction = "done" | "skip";
+
+// The item just marked done or skipped, so Undo can reverse it while the bar is up.
+type UndoState = { item: TodayItem; action: TodayItemAction };
 
 // An action failure shown above the list. A failed reconcile also offers the
 // loud "Reload list" as the way back to server truth.
 type ActionError = { message: string; needsReload: boolean };
 
-// The reconciliation model. Marking done removes a row optimistically, before
-// the server agrees, so every GET response is checked against the done records
-// before it may touch the screen:
+// The reconciliation model. Marking done or skipping removes a row
+// optimistically, before the server agrees, so every GET response is checked
+// against the action records before it may touch the screen:
 //
 //   "pending"                  — the POST has not settled: the GET may have
 //                                read the item as open, so the row is dropped.
@@ -38,9 +41,9 @@ type ActionError = { message: string; needsReload: boolean };
 //                                server will not report a saved item anyway),
 //                                and the record is spent.
 //
-// Records are deleted outright when a done fails or an undo succeeds, so the
-// next GET shows the item again.
-type DoneRecord = { status: "pending" } | { status: "saved"; savedAt: number };
+// Records are deleted outright when an action fails or an undo succeeds, so
+// the next GET shows the item again.
+type ActionRecord = { status: "pending" } | { status: "saved"; savedAt: number };
 
 // Applies the rules above to a fresh GET response and reports whether the
 // response reflects every local change — only then may the empty states speak
@@ -48,8 +51,8 @@ type DoneRecord = { status: "pending" } | { status: "saved"; savedAt: number };
 function reconcileGetResponse(
   data: TodayResponse,
   startedAt: number,
-  records: Map<string, DoneRecord>,
-  lastSavedDoneSeq: number,
+  records: Map<string, ActionRecord>,
+  lastSavedActionSeq: number,
 ): { data: TodayResponse; planCurrent: boolean } {
   // A GET that started after a save makes that save visible on screen; its
   // record has done its job guarding older GETs.
@@ -63,7 +66,7 @@ function reconcileGetResponse(
     return !record || (record.status === "saved" && startedAt > record.savedAt);
   });
   const planCurrent =
-    startedAt > lastSavedDoneSeq &&
+    startedAt > lastSavedActionSeq &&
     ![...records.values()].some((record) => record.status === "pending");
   return { data: { ...data, items }, planCurrent };
 }
@@ -89,31 +92,70 @@ function safeCanvasUrl(htmlUrl: string | null): string | null {
   }
 }
 
+// What an empty list says about the items this visit skipped, e.g.
+// “Lab 3” is off tonight's list. Back tomorrow.
+function offTonightSentence(titles: string[]): string {
+  const quoted = titles.map((title) => `“${title}”`);
+  const list =
+    quoted.length <= 1 ? quoted.join("") : `${quoted.slice(0, -1).join(", ")} and ${quoted[quoted.length - 1]}`;
+  return `${list} ${titles.length === 1 ? "is" : "are"} off tonight's list. Back tomorrow.`;
+}
+
 export function TodayList() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [actionError, setActionError] = useState<ActionError | null>(null);
+  // A short neutral status line, e.g. for a skip the server answers as already
+  // done: nothing failed, so it does not belong in the error notice.
+  const [itemNotice, setItemNotice] = useState<string | null>(null);
+  // Items this page visit skipped that are still off the list (undo removes
+  // them again), so an empty list can say so instead of claiming there is no
+  // open work. Page-only: a full reload forgets it.
+  const [skippedThisVisit, setSkippedThisVisit] = useState(new Map<string, string>());
   const [hoursValue, setHoursValue] = useState("");
   const [hoursError, setHoursError] = useState<string | null>(null);
   const [hoursMessage, setHoursMessage] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
-  // True while a done removed a row under a budget and no GET has yet applied a
-  // plan that reflects it: the empty states would be guesses, not server truth.
+  // True while an action removed a row under a budget and no GET has yet
+  // applied a plan that reflects it: the empty states would be guesses, not
+  // server truth.
   const [planStale, setPlanStale] = useState(false);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestId = useRef(0);
   const activeHours = useRef<number | null>(null);
-  // Each done request, so Undo can wait for it: an undo that reached the server first would
-  // leave the item done.
-  const pendingDone = useRef(new Map<string, Promise<boolean>>());
-  const doneRecords = useRef(new Map<string, DoneRecord>());
-  const lastSavedDoneSeq = useRef(0);
+  // Each action request, resolving to whether Undo may reverse it: a failed
+  // action, or a skip the server answers as already done, is not undoable. An
+  // undo that reached the server first could undo something the POST had not
+  // yet saved.
+  const pendingActions = useRef(new Map<string, Promise<boolean>>());
+  const actionRecords = useRef(new Map<string, ActionRecord>());
+  const lastSavedActionSeq = useRef(0);
   // The loud/quiet split: a loud reload owns the visible loading state, so a
   // quiet one never invalidates it — it is skipped while a loud one is in
   // flight and re-run once the loud response has been applied.
   const loudRequestId = useRef(0);
   const loudInFlight = useRef(0);
   const reconcileOwed = useRef(false);
+
+  // A GET applied to the screen is server truth: an item it lists again (e.g.
+  // a skip that expired past New York midnight) is no longer off tonight's
+  // list, so it stops counting as skipped.
+  const pruneSkipped = useCallback((items: TodayItem[]) => {
+    setSkippedThisVisit((current) => {
+      if (current.size === 0 || items.length === 0) {
+        return current;
+      }
+      let changed = false;
+      const next = new Map(current);
+      for (const [id] of next) {
+        if (items.some((entry) => entry.assignmentId === id)) {
+          next.delete(id);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, []);
 
   const quietReload = useCallback(async () => {
     if (loudInFlight.current > 0) {
@@ -136,15 +178,16 @@ export function TodayList() {
       const { data, planCurrent } = reconcileGetResponse(
         next.data,
         startedAt,
-        doneRecords.current,
-        lastSavedDoneSeq.current,
+        actionRecords.current,
+        lastSavedActionSeq.current,
       );
       setState({ status: "ready", data });
+      pruneSkipped(data.items);
       if (planCurrent) {
         setPlanStale(false);
       }
     }
-  }, []);
+  }, [pruneSkipped]);
 
   const reload = useCallback(
     async (hours = activeHours.current) => {
@@ -164,11 +207,12 @@ export function TodayList() {
           const { data, planCurrent } = reconcileGetResponse(
             next.data,
             startedAt,
-            doneRecords.current,
-            lastSavedDoneSeq.current,
+            actionRecords.current,
+            lastSavedActionSeq.current,
           );
           setState({ status: "ready", data });
           setActionError(null);
+          pruneSkipped(data.items);
           if (planCurrent) {
             setPlanStale(false);
           }
@@ -182,7 +226,7 @@ export function TodayList() {
         void quietReload();
       }
     },
-    [quietReload],
+    [quietReload, pruneSkipped],
   );
 
   useEffect(() => {
@@ -229,11 +273,12 @@ export function TodayList() {
     void reload(hours);
   }
 
-  function handleDone(item: TodayItem, index: number) {
+  function handleAction(item: TodayItem, index: number, action: TodayItemAction) {
     if (state.status !== "ready") {
       return;
     }
     setActionError(null);
+    setItemNotice(null);
     setState({
       ...state,
       data: { ...state.data, items: state.data.items.filter((entry) => entry.assignmentId !== item.assignmentId) },
@@ -242,8 +287,8 @@ export function TodayList() {
     // until a GET reconciles it — under a budget the empty states would be
     // guesses, without one the caught-up claim would be.
     setPlanStale(true);
-    doneRecords.current.set(item.assignmentId, { status: "pending" });
-    const request = markDone(
+    actionRecords.current.set(item.assignmentId, { status: "pending" });
+    const request = (action === "done" ? markDone : skipItem)(
       item.assignmentId,
       { rank: index + 1, listGeneratedAt: state.data.generatedAt },
       newRequestId(),
@@ -251,12 +296,15 @@ export function TodayList() {
       (result) => {
         if (!result.ok) {
           // The server kept the item open: forget the record so the reconcile
-          // shows the row again.
-          doneRecords.current.delete(item.assignmentId);
+          // shows the row again, where the server says it is.
+          actionRecords.current.delete(item.assignmentId);
           void quietReload();
           setUndo((current) => (current?.item.assignmentId === item.assignmentId ? null : current));
           setActionError({
-            message: `Couldn't mark “${item.title}” done. ${result.error}`,
+            message:
+              action === "done"
+                ? `Couldn't mark “${item.title}” done. ${result.error}`
+                : `Couldn't skip “${item.title}”. ${result.error}`,
             needsReload: false,
           });
           return result.ok;
@@ -266,14 +314,39 @@ export function TodayList() {
         // runs: it also rebuilds a plan that a budget submit may have built
         // while this POST was pending.
         const savedAt = requestId.current;
-        doneRecords.current.set(item.assignmentId, { status: "saved", savedAt });
-        lastSavedDoneSeq.current = savedAt;
+        actionRecords.current.set(item.assignmentId, { status: "saved", savedAt });
+        lastSavedActionSeq.current = savedAt;
+        if (action === "skip" && result.data.status !== "skipped") {
+          // The skip route answers "done" when the item was already done
+          // elsewhere: this tap changed nothing. The row stays off the list
+          // (the server no longer reports it open), Undo is withdrawn —
+          // deleting the earlier done is not this tap's to reverse — and a
+          // neutral status line explains why.
+          setUndo((current) => (current?.item.assignmentId === item.assignmentId ? null : current));
+          setItemNotice(`“${item.title}” was already marked done.`);
+          void quietReload();
+          return false;
+        }
+        if (action === "skip") {
+          setSkippedThisVisit((current) => new Map(current).set(item.assignmentId, item.title));
+        } else {
+          // A done save supersedes any skip this visit made: the item is no
+          // longer merely off tonight's list.
+          setSkippedThisVisit((current) => {
+            if (!current.has(item.assignmentId)) {
+              return current;
+            }
+            const next = new Map(current);
+            next.delete(item.assignmentId);
+            return next;
+          });
+        }
         void quietReload();
-        return result.ok;
+        return true;
       },
     );
-    pendingDone.current.set(item.assignmentId, request);
-    setUndo({ item });
+    pendingActions.current.set(item.assignmentId, request);
+    setUndo({ item, action });
     if (undoTimer.current) {
       clearTimeout(undoTimer.current);
     }
@@ -290,22 +363,33 @@ export function TodayList() {
     }
     setUndo(null);
     setActionError(null);
-    const saved = await pendingDone.current.get(item.assignmentId);
-    pendingDone.current.delete(item.assignmentId);
+    setItemNotice(null);
+    const saved = await pendingActions.current.get(item.assignmentId);
+    pendingActions.current.delete(item.assignmentId);
     if (!saved) {
-      // The done never saved, so there is nothing to undo; the reload shows
-      // what the server actually has. Its failure already forgot the record.
+      // The action never saved — or the skip came back as already done, which
+      // nothing here may undo — so there is no DELETE to send and no failure to
+      // report; the reload shows what the server actually has. A failure
+      // already forgot the record; an already-done skip keeps it guarding
+      // older GETs.
       await quietReload();
       return;
     }
     const result = await undoItem(item.assignmentId, newRequestId());
     if (!result.ok) {
-      // The item stays done on the server, so its record keeps guarding older
-      // GETs.
+      // The item stays done or skipped on the server, so its record keeps
+      // guarding older GETs.
       setActionError({ message: `Couldn't undo “${item.title}”. ${result.error}`, needsReload: false });
     } else {
-      // The row is open again; the next GET may show it.
-      doneRecords.current.delete(item.assignmentId);
+      // The row is open again; the next GET may show it. A skipped item is no
+      // longer one of this visit's skips, so an empty list may claim caught-up
+      // again once the server agrees.
+      actionRecords.current.delete(item.assignmentId);
+      setSkippedThisVisit((current) => {
+        const next = new Map(current);
+        next.delete(item.assignmentId);
+        return next;
+      });
     }
     // Reload on success and on failure: the item only comes back when the list
     // reflects the server, so a slow undo keeps it off screen until this lands.
@@ -327,6 +411,10 @@ export function TodayList() {
 
   // A loud reload is already in flight, so retry buttons must not overlap it.
   const busy = state.status === "loading";
+  // Titles this visit skipped that are still off the list, for the empty
+  // states: an empty list must not claim there is no open work while items are
+  // merely off tonight's list.
+  const skippedTitles = [...skippedThisVisit.values()];
 
   return (
     <>
@@ -383,6 +471,11 @@ export function TodayList() {
           ) : null}
         </Notice>
       ) : null}
+      {itemNotice ? (
+        <p className={styles.status} role="status">
+          {itemNotice}
+        </p>
+      ) : null}
       {state.status === "ready" ? (
         <>
           {state.data.hoursFilter ? (
@@ -419,14 +512,37 @@ export function TodayList() {
                 Show all work
               </Button>
             </section>
-          ) : state.data.items.length === 0 && planStale ? null : (
-            <TodayItems items={state.data.items} onDone={handleDone} />
+          ) : state.data.items.length === 0 && planStale ? null : state.data.items.length === 0 &&
+            skippedTitles.length > 0 &&
+            (state.data.hoursFilter === null || state.data.hoursFilter.skippedCount === 0) ? (
+            // Nothing open left on the plan, but this visit skipped items that
+            // are still off tonight's list: the caught-up state would claim
+            // there is no open work. Under a budget with items left off for not
+            // fitting, the nothing-fits state stands; the false claim only
+            // replaces the caught-up one.
+            <section className={styles.emptyState} aria-labelledby="today-off-tonight-title">
+              <div className={styles.emptyMessage}>
+                <h2 id="today-off-tonight-title">You&apos;re all set for tonight</h2>
+                <p>{offTonightSentence(skippedTitles)}</p>
+              </div>
+              <ButtonLink href="/classes" variant="secondary">
+                View classes
+              </ButtonLink>
+            </section>
+          ) : (
+            <TodayItems items={state.data.items} onAction={handleAction} />
           )}
         </>
       ) : null}
       {undo ? (
         <div className={styles.undoBar} role="status">
-          <span className={styles.undoText}>Marked “{undo.item.title}” done.</span>
+          <span className={styles.undoText}>
+            {undo.action === "done" ? (
+              <>Marked “{undo.item.title}” done.</>
+            ) : (
+              <>“{undo.item.title}” is off tonight&apos;s list. Back tomorrow.</>
+            )}
+          </span>
           <button type="button" className={styles.undoButton} onClick={handleUndo}>
             Undo
           </button>
@@ -439,11 +555,11 @@ export function TodayList() {
 
 export function TodayItems({
   items,
-  onDone,
+  onAction,
   now,
 }: {
   items: TodayItem[];
-  onDone?: (item: TodayItem, index: number) => void;
+  onAction?: (item: TodayItem, index: number, action: TodayItemAction) => void;
   // Fixed in tests so "today" and "tomorrow" don't depend on the clock.
   now?: Date;
 }) {
@@ -514,15 +630,27 @@ export function TodayItems({
                   <span className={styles.shareLabel}>of grade</span>
                 </span>
               ) : null}
-              {onDone ? (
-                <button
-                  type="button"
-                  className={styles.doneButton}
-                  aria-label={`Mark ${item.title} done`}
-                  onClick={() => onDone(item, index)}
-                >
-                  Done
-                </button>
+              {onAction ? (
+                <>
+                  {/* "Not tonight" stays visually quieter than Done: the row's
+                      main action is doing the work, not putting it off. */}
+                  <button
+                    type="button"
+                    className={styles.skipButton}
+                    aria-label={`Not tonight: ${item.title}`}
+                    onClick={() => onAction(item, index, "skip")}
+                  >
+                    Not tonight
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.doneButton}
+                    aria-label={`Mark ${item.title} done`}
+                    onClick={() => onAction(item, index, "done")}
+                  >
+                    Done
+                  </button>
+                </>
               ) : null}
             </div>
           </li>
