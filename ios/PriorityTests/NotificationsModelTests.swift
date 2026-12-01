@@ -367,7 +367,7 @@ final class NotificationsModelTests: XCTestCase {
         store.seed(freshSession())
         let authModel = makeAuthModel(store: store, defaults: defaults)
         let (model, _, _, _) = makeNotificationsModel(authModel: authModel, defaults: defaults)
-        authModel.signingOutHook = { [weak model] in await model?.onSigningOut() }
+        authModel.signingOutHook = { [weak model] in model?.beginSigningOut() }
 
         PolicyURLProtocol.gateRequest(toPath: "/api/devices")
         model.didRegister(tokenData: tokenBytes32)
@@ -380,6 +380,9 @@ final class NotificationsModelTests: XCTestCase {
         await settle()
         XCTAssertEqual(DeviceCapture.shared.methodList, [])
         XCTAssertEqual(PolicyURLProtocol.calls(toPath: tokenLogoutPath), 0)
+        // The student is already out; only the cleanup is still waiting.
+        XCTAssertEqual(authModel.state, .signedOut)
+        XCTAssertNil(store.readSession())
 
         PolicyURLProtocol.releaseGate()
         _ = await signingOut.value
@@ -393,6 +396,40 @@ final class NotificationsModelTests: XCTestCase {
         XCTAssertEqual(requests[1], "/api/devices")
         XCTAssertEqual(requests.last, tokenLogoutPath)
         XCTAssertNil(model.currentToken, "a stale completion must not mark anything")
+    }
+
+    // The next account's POST waits for the last account's, so a slow old POST
+    // can't take the phone back from the new account.
+    func testNextAccountsPostWaitsForTheOldOne() async {
+        answerDeviceRequests(200)
+        let defaults = freshTestDefaults()
+        let store = StoreFake()
+        store.seed(freshSession())
+        let authModel = makeAuthModel(store: store, defaults: defaults)
+        let (model, _, _, _) = makeNotificationsModel(authModel: authModel, defaults: defaults)
+        authModel.signingOutHook = { [weak model] in model?.beginSigningOut() }
+
+        PolicyURLProtocol.gateRequest(toPath: "/api/devices")
+        model.didRegister(tokenData: tokenBytes32)
+        let started = await waitUntilMainActor { PolicyURLProtocol.calls(toPath: "/api/devices") == 1 }
+        XCTAssertTrue(started)
+        let signingOut = Task { await authModel.signOut() }
+        await settle()
+
+        store.seed(freshSession(access: "at-b"))
+        model.didRegister(tokenData: tokenBytes32)
+        await settle()
+        XCTAssertEqual(PolicyURLProtocol.calls(toPath: "/api/devices"), 1, "B must wait for A's POST")
+        XCTAssertEqual(model.currentToken, tokenHex32, "signing A out must not clear B's token")
+
+        PolicyURLProtocol.releaseGate()
+        _ = await signingOut.value
+        let done = await waitUntilMainActor { DeviceCapture.shared.count == 3 }
+        XCTAssertTrue(done)
+        XCTAssertEqual(DeviceCapture.shared.methodList.first, "POST")
+        XCTAssertEqual(DeviceCapture.shared.methodList.filter { $0 == "POST" }.count, 2)
+        XCTAssertTrue(PolicyURLProtocol.bearersOfCalls(toPath: "/api/devices").contains("Bearer at-b"))
+        XCTAssertEqual(model.currentToken, tokenHex32)
     }
 
     // 10. A signs out, B signs in on the same phone: B's registration POSTs
@@ -409,7 +446,7 @@ final class NotificationsModelTests: XCTestCase {
             defaults: defaults,
             deviceId: device
         )
-        authModel.signingOutHook = { [weak model] in await model?.onSigningOut() }
+        authModel.signingOutHook = { [weak model] in model?.beginSigningOut() }
 
         model.didRegister(tokenData: tokenBytes32)
         let first = await waitUntilMainActor { DeviceCapture.shared.count == 1 }
@@ -441,11 +478,11 @@ final class NotificationsModelTests: XCTestCase {
         _ = registrar // registration is asserted via center in onSignedIn tests
     }
 
-    // 11. DELETE 401: exactly one retry after the refresh path; once it still
-    // fails the sign-out continues and the Supabase revoke still happens.
+    // 11. An access token about to expire is refreshed before the DELETE; when
+    // the DELETE still fails, sign-out and the Supabase revoke still happen.
     // The current token arrives as memory state without a device id, so no
     // POST precedes the DELETEs.
-    func testDeleteUnauthorizedRetriesOnceThenSignOutContinues() async {
+    func testDeleteUsesARefreshedTokenAndItsFailureDoesNotStopSignOut() async {
         answerDeviceRequests(401)
         let defaults = freshTestDefaults()
         let store = StoreFake()
@@ -458,7 +495,7 @@ final class NotificationsModelTests: XCTestCase {
             defaults: defaults,
             deviceId: device
         )
-        authModel.signingOutHook = { [weak model] in await model?.onSigningOut() }
+        authModel.signingOutHook = { [weak model] in model?.beginSigningOut() }
         PolicyURLProtocol.setTokenResponse(200, access: "at-fresh", refresh: "rt-fresh", expiresIn: 3_600, forPath: tokenRefreshPath)
 
         model.didRegister(tokenData: tokenBytes32)
@@ -468,9 +505,9 @@ final class NotificationsModelTests: XCTestCase {
 
         await authModel.signOut()
 
-        XCTAssertEqual(DeviceCapture.shared.methodList, ["DELETE", "DELETE"], "one retry, then give up")
+        XCTAssertEqual(DeviceCapture.shared.methodList, ["DELETE"])
         let bearers = PolicyURLProtocol.bearersOfCalls(toPath: "/api/devices")
-        XCTAssertEqual(bearers, ["Bearer at-fresh", "Bearer at-fresh"])
+        XCTAssertEqual(bearers, ["Bearer at-fresh"])
         XCTAssertEqual(PolicyURLProtocol.calls(toPath: tokenRefreshPath), 1)
         XCTAssertTrue(PolicyURLProtocol.requests.last == tokenLogoutPath)
         XCTAssertNil(store.readSession(), "sign-out completes even when the DELETE keeps failing")

@@ -73,9 +73,13 @@ final class NotificationsModel: ObservableObject {
     // flight is not started twice.
     private struct PendingPost {
         let token: String
+        let generation: Int
         let task: Task<Void, Never>
     }
     private var pendingPosts: [PendingPost] = []
+    // The last session's POSTs. The next session's wait for them, because
+    // registering a token moves it to whoever registered it last.
+    private var draining: [Task<Void, Never>] = []
 
     // Bumped on every sign-in and sign-out. A registration completion from an
     // older session is ignored, so a POST cannot outlive the session it was
@@ -172,11 +176,16 @@ final class NotificationsModel: ObservableObject {
 
     private func startPost(for token: String) {
         guard let deviceId = currentDeviceId,
-              !pendingPosts.contains(where: { $0.token == token }) else { return }
+              !pendingPosts.contains(where: { $0.token == token && $0.generation == generation }) else { return }
         let gen = generation
+        let before = draining
         pendingPosts.append(PendingPost(
             token: token,
-            task: Task { await self.send(token: token, deviceId: deviceId, generation: gen) }
+            generation: gen,
+            task: Task {
+                for task in before { await task.value }
+                await self.send(token: token, deviceId: deviceId, generation: gen)
+            }
         ))
     }
 
@@ -186,7 +195,7 @@ final class NotificationsModel: ObservableObject {
     }
 
     private func send(token: String, deviceId: String, generation: Int) async {
-        defer { pendingPosts.removeAll { $0.token == token } }
+        defer { pendingPosts.removeAll { $0.token == token && $0.generation == generation } }
         guard case .ready(let session) = await authModel.sessionOutcomeForRequest() else { return }
         // Anything started under an older session must not land after sign-out
         // handed the phone to the next account.
@@ -209,25 +218,21 @@ final class NotificationsModel: ObservableObject {
         status = .failed
     }
 
-    // Runs first in the sign-out sequence, before the Supabase revoke.
-    func onSigningOut() async {
+    // Called as sign-out starts, before the session is cleared, so nothing from
+    // the old session can be mistaken for the next one's. The returned work
+    // runs after the student is signed out: it lets the old POSTs finish, then
+    // deletes this device's token with the old session. If that fails, the row
+    // moves to the next account that registers this phone.
+    func beginSigningOut() -> ((AuthSession) async -> Void)? {
         generation += 1
-        // Let (or stop) the current session's POSTs finish here so none of
-        // them completes as a signed-out party.
         let outstanding = pendingPosts.map(\.task)
-        for task in outstanding { await task.value }
         pendingPosts = []
-
-        guard let token = currentToken else { return }
+        draining = outstanding
+        guard let token = currentToken, let apiClient else { return nil }
         currentToken = nil
-        guard let apiClient,
-              case .ready(let session) = await authModel.sessionOutcomeForRequest() else { return }
-        let first = await apiClient.forgetDevice(token: token, session: session)
-        guard case .unauthorized = first,
-              case .ready(let refreshed) = await authModel.sessionOutcomeForRequest() else { return }
-        // Exactly one retry through whatever session refresh the model offers.
-        // Past that, give up: POST /api/devices reassigns a token globally, so
-        // this row moves to the next account that registers this phone.
-        _ = await apiClient.forgetDevice(token: token, session: refreshed)
+        return { session in
+            for task in outstanding { await task.value }
+            _ = await apiClient.forgetDevice(token: token, session: session)
+        }
     }
 }

@@ -1,22 +1,5 @@
 import SwiftUI
 
-// Forwards APNs registration results to the notifications model.
-final class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        if let model = NotificationsModel.current {
-            model.didRegister(tokenData: deviceToken)
-        } else {
-            // Registration callbacks can fire before SwiftUI builds the model
-            // graph; hold the token for the next model to consume.
-            NotificationsModel.pendingToken = deviceToken
-        }
-    }
-
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        NotificationsModel.current?.didFailToRegister(error: error)
-    }
-}
-
 @main
 struct PriorityApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -36,10 +19,7 @@ struct PriorityApp: App {
         )
         _model = StateObject(wrappedValue: authModel)
         _notifications = StateObject(wrappedValue: notifications)
-        // Forget this device's push token before the session is revoked.
-        authModel.signingOutHook = { [weak notifications] in
-            await notifications?.onSigningOut()
-        }
+        authModel.signingOutHook = { [weak notifications] in notifications?.beginSigningOut() }
     }
 
     var body: some Scene {
@@ -58,19 +38,18 @@ struct PriorityApp: App {
                 case .signedOut:
                     LogInView(model: model)
                 case .signedIn:
-                    ContentView(model: model, notifications: notifications)
+                    MainView(auth: model, router: appDelegate.router)
+                        .environmentObject(notifications)
                 }
             }
             .task { model.restoreSession() }
-            // Restore and log in both land here; the only screens where asking
-            // for notification permission is allowed.
-            .onChange(of: model.state) { _, state in
-                if state == .signedIn {
-                    Task { await notifications.onSignedIn() }
-                }
+            .onChange(of: model.state) { before, after in
+                if before == .signedIn, after == .signedOut { appDelegate.router.reset() }
+                // Restore and log in both land here, the only moments asking
+                // for notification permission is allowed.
+                if after == .signedIn { Task { await notifications.onSignedIn() } }
             }
-            // A foreground return may have changed permission or lost the
-            // server row; re-check and re-register, never prompting.
+            // Permission may have changed while away; re-check, never prompt.
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active, model.state == .signedIn else { return }
                 Task { await notifications.refresh() }
