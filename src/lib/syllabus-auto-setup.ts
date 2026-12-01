@@ -41,37 +41,55 @@ function nameKey(text: string): string {
 // some scores, counting only the best few, curving, replacing one score with
 // another). Applying weights without it would give a confidently wrong grade,
 // so the student confirms by hand. The reader's wording is free text, so this
-// errs toward review: any sign of score math blocks automatic confirmation,
-// and only what is left becomes a note (attendance, make-ups, extra credit).
+// works as an allowlist: a rule becomes a note only when it is about a policy
+// the weights already handle (attendance, late work, make-ups, extra credit)
+// and says nothing about picking or changing scores. Anything else is left for
+// the student to review.
 
-// A grade penalty, not a dropped score: "drops one percentage point",
-// "drops your grade by 5%", "drops a letter grade". Only the grade, a count
-// and the unit may follow.
-const PENALTY_DROP =
-  /\bdrop(s|ped|ping)?\s+((your|the|their)\s+((final|overall|course)\s+)?grade\s+)?(by\s+)?(a|an|one|two|three|four|five|half\s+a|\d+(\.\d+)?)\s*(%|percent(age)?(\s+points?)?|letter(\s+grades?)?|grade\s+steps?)(?![\w-])/gi;
+// Policy topics a note can be about without changing how scores combine.
+const POLICY_TOPIC =
+  /\b(attend|absen|tard|late|lateness|deadline|extension|make-?\s?ups?|missed|miss(es|ing)?|extra\s+credit|bonus|participat|integrity|plagiar|cheat|collaborat|regrade|re-grade|accommodat|disabilit|office\s+hours?|incomplete|calculator|electronic|device|phone|laptop|conduct)/i;
+
+// Wording that sounds like score selection but isn't, removed before the check:
+// a grade penalty ("drops your grade by 5%", "drops a letter grade"), extra
+// credit "on top of" the grade, extra credit "excluded from the weights", and
+// the grading scale itself.
+const NEUTRAL_PHRASES = [
+  /\bdrop(s|ped|ping)?\s+((your|the|their)\s+((final|overall|course)\s+)?grade\s+)?(by\s+)?(a|an|one|two|three|four|five|half\s+a|\d+(\.\d+)?)\s*(%|percent(age)?(\s+points?)?|letter(\s+grades?)?|grade\s+steps?)(?![\w-])/gi,
+  /\bon\s+top\s+of\b/gi,
+  /\b(is|are)\s+(not\s+)?(included\s+in|excluded\s+from|outside(\s+of)?)\s+(the\s+)?((regular|normal|category)\s+)*(weights?|weighting|total|100\s*%?)/gi,
+  /\b(grading|grade|letter)\s+scale\b/gi,
+];
 
 const SCORE_MATH = [
   /\bdrop/i, // drop, drops, dropped, droppable
-  /\b(lowest|worst|highest|best|top)\b/i,
+  /\b(lowest|worst|smallest|weakest|poorest|highest|best|top|strongest)\b/i,
+  /\bdiscard/i,
   /\bcurv(e|ed|es|ing)\b/i,
   /\breplac/i, // replace, replaces, replacement
   /\bsubstitut/i,
   /\b(instead|in\s+place)\s+of\b/i,
-  /\bscal(e|ed|es|ing)\b(?<!\b(grading|grade|letter)\s+scale)/i,
-  /\bexclud/i,
+  /\bscal(e|ed|es|ing)\b/i,
+  /\bexclu/i,
   /\bignor/i,
   /\bomit/i,
+  /\bremov/i,
   /\bforgiv/i,
   /\boverrid/i,
   /\bsupersed/i,
+  /\bround/i,
+  /\bweight(ed|s)?\s+(more|less|double|twice)/i,
   /\b(not|n't|never)\s+(be\s+)?count/i,
   /\bcount(s|ed)?\s+(only|double|twice|for\s+(double|twice))\b/i,
   /\bonly\b[^.]*\bcount/i,
 ];
 
 function changesTheMath(rule: string): boolean {
-  const withoutPenalties = rule.replace(PENALTY_DROP, " ");
-  return SCORE_MATH.some((pattern) => pattern.test(withoutPenalties));
+  if (!POLICY_TOPIC.test(rule)) {
+    return true;
+  }
+  const rest = NEUTRAL_PHRASES.reduce((text, phrase) => text.replace(phrase, " "), rule);
+  return SCORE_MATH.some((pattern) => pattern.test(rest));
 }
 
 // Groups Canvas makes on its own, which hold every kind of work.
