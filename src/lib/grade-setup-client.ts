@@ -18,7 +18,7 @@ export type GradeSetupCourse = {
         confirmedAt: string;
         // "canvas" means sync confirmed the professor's Canvas weights; "student" means
         // the student saved it by hand. An edit from either source saves as "student".
-        source: "canvas" | "student";
+        source: "canvas" | "syllabus" | "student";
       })
     | null;
 };

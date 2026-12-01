@@ -101,6 +101,8 @@ export async function POST(request: Request, context: RouteContext) {
       pageCount: read.pageCount,
       text: read.text,
       extractedAt,
+      source: "upload",
+      fingerprint: null,
     },
     update: {
       fileName,
@@ -108,6 +110,9 @@ export async function POST(request: Request, context: RouteContext) {
       pageCount: read.pageCount,
       text: read.text,
       extractedAt,
+      // The student's own upload; sync never replaces it with a Canvas copy.
+      source: "upload",
+      fingerprint: null,
     },
   });
 

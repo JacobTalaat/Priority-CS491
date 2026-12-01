@@ -96,6 +96,10 @@ model CourseSyllabus {
   pageCount   Int
   text        String
   extractedAt DateTime @default(now())
+  // "upload" (the student's own PDF) or "canvas" (sync found it on Canvas)
+  source      String   @default("upload")
+  // Which Canvas copy was read, so sync reads it again only when it changes.
+  fingerprint String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
