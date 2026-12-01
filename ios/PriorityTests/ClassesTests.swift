@@ -68,18 +68,18 @@ final class ClassesModelTests: XCTestCase {
         XCTAssertEqual(model.grades["c2"], .unsupported)
     }
 
-    func testAClassStillBeingGradedShowsEarnedWithTheAverage() async {
+    func testAClassStillBeingGradedShowsTheAverageWithWhatsEarned() async {
         let api = APIFake()
         api.set(listKey, twoClasses)
         api.set("GET api/courses/c1/grade", gradeJSON(
-            grade: #"{"status":"calculated","percentage":27.32}"#, letter: #""F""#,
-            progress: #"{"graded":64,"average":42.6875,"best":63.32,"bestLetter":"D"}"#))
+            grade: #"{"status":"calculated","percentage":42.6875}"#, letter: #""F""#,
+            progress: #"{"earned":27.32,"graded":64,"best":63.32,"bestLetter":"D"}"#))
         api.set("GET api/courses/c2/grade", gradeJSON(
             id: "c2", grade: #"{"status":"calculated","percentage":88}"#, letter: #""B+""#,
-            progress: #"{"graded":100,"average":88,"best":88,"bestLetter":"B+"}"#))
+            progress: #"{"earned":88,"graded":100,"best":88,"bestLetter":"B+"}"#))
         let model = ClassesModel(api: api)
         await model.load()
-        XCTAssertEqual(model.grades["c1"], .earned(percentage: 27.32, average: 42.6875, letter: "F"))
+        XCTAssertEqual(model.grades["c1"], .inProgress(percentage: 42.6875, letter: "F", earned: 27.32))
         XCTAssertEqual(model.grades["c2"], .calculated(percentage: 88, letter: "B+", weightsConfirmed: true))
     }
 
@@ -188,16 +188,16 @@ final class ClassFormatTests: XCTestCase {
 
     // The sentences in progressSummary in src/lib/class-page.ts.
     func testProgressLines() {
-        let progress = ClassGradeResponse.Progress(graded: 64, average: 42.6875, best: 63.32, bestLetter: "D")
-        XCTAssertEqual(ClassFormat.progressLines(progress, letter: "F"), .init(
+        let progress = ClassGradeResponse.Progress(earned: 27.32, graded: 64, best: 63.32, bestLetter: "D")
+        XCTAssertEqual(ClassFormat.progressLines(progress), .init(
             graded: 64,
+            earnedLine: "27.32 of 100 points earned so far",
             gradedLine: "64% of the course graded so far",
-            averageLine: "Averaging 42.7% on graded work (F)",
             bestLine: "Best you can still finish with: 63.3% (D)"))
-        let noScale = ClassGradeResponse.Progress(graded: 50, average: 90, best: 95, bestLetter: nil)
-        XCTAssertEqual(ClassFormat.progressLines(noScale, letter: nil)?.averageLine, "Averaging 90% on graded work")
-        XCTAssertNil(ClassFormat.progressLines(.init(graded: 100, average: 88, best: 88, bestLetter: "B"), letter: "B"))
-        XCTAssertNil(ClassFormat.progressLines(nil, letter: "B"))
+        let noScale = ClassGradeResponse.Progress(earned: 45, graded: 50, best: 95, bestLetter: nil)
+        XCTAssertEqual(ClassFormat.progressLines(noScale)?.bestLine, "Best you can still finish with: 95%")
+        XCTAssertNil(ClassFormat.progressLines(.init(earned: 88, graded: 100, best: 88, bestLetter: "B")))
+        XCTAssertNil(ClassFormat.progressLines(nil))
     }
 
     // The sentences in src/lib/class-page.ts.

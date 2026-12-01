@@ -110,22 +110,11 @@ private struct ClassRow: View {
             ProgressView()
                 .accessibilityLabel("Loading grade")
         case .calculated(let percentage, let letter, _):
-            VStack(alignment: .trailing, spacing: 0) {
-                if let letter {
-                    Text(letter)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
-                Text(ClassFormat.percent(percentage))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Theme.foreground)
-            }
-        case .earned(let percentage, let average, let letter):
-            VStack(alignment: .trailing, spacing: 0) {
-                Text("\(ClassFormat.percent(percentage)) earned")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Theme.foreground)
-                Text("Avg \(ClassFormat.percent(average))\(letter.map { " (\($0))" } ?? "")")
+            gradeValues(percentage, letter: letter)
+        case .inProgress(let percentage, let letter, let earned):
+            VStack(alignment: .trailing, spacing: 2) {
+                gradeValues(percentage, letter: letter)
+                Text("\(ClassFormat.percent(earned)) of 100 earned so far")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(Theme.secondary)
             }
@@ -136,6 +125,20 @@ private struct ClassRow: View {
         case .unavailable:
             muted("Grade unavailable")
         }
+    }
+
+    // The letter and the percentage at the same size, as the website shows them.
+    private func gradeValues(_ percentage: Double, letter: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let letter {
+                Text(letter)
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text(ClassFormat.percent(percentage))
+                .monospacedDigit()
+                .foregroundStyle(Theme.foreground)
+        }
+        .font(.title3.weight(.semibold))
     }
 
     private func muted(_ text: String) -> some View {

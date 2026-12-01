@@ -118,7 +118,7 @@ describe("GET /api/courses/[courseId]/grade", () => {
       engine: "weighted",
       letter: "B",
       grade: { status: "calculated", percentage: 80.4 },
-      progress: { graded: 100, average: 80.4, best: 80.4, bestLetter: "B" },
+      progress: { earned: 80.4, graded: 100, best: 80.4, bestLetter: "B" },
       breakdown: [
         { category: "Homework", weight: 40, percentage: 81, pointsEarned: 81, pointsPossible: 100, gradedCount: 2, ungradedCount: 0 },
         { category: "Exams", weight: 60, percentage: 80, pointsEarned: 120, pointsPossible: 150, gradedCount: 1, ungradedCount: 0 },
@@ -428,11 +428,11 @@ describe("GET /api/courses/[courseId]/grade", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    // Only homework is graded: 70% of its 70 weight is 49 points earned so far. The final's
-    // 30 aren't earned yet, so they count as 0 until it is graded.
-    expect(body.grade).toEqual({ status: "calculated", percentage: 49 });
-    // 70 of 100 graded at a 70% average; full marks on the final would finish at 79.
-    expect(body.progress).toEqual({ graded: 70, average: 70, best: 79, bestLetter: null });
+    // Only homework is graded, so its 70% is the grade: the ungraded final never acts like
+    // a zero there. Progress says 49 of 100 points are earned so far (70% of homework's 70)
+    // and full marks on the final would finish at 79.
+    expect(body.grade).toEqual({ status: "calculated", percentage: 70 });
+    expect(body.progress).toEqual({ earned: 49, graded: 70, best: 79, bestLetter: null });
     expect(body.letter).toBeNull();
     expect(body.breakdown).toEqual([
       { category: "Homework", weight: 70, percentage: 70, pointsEarned: 70, pointsPossible: 100, gradedCount: 1, ungradedCount: 0 },

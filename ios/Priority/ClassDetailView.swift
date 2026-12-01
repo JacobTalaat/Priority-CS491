@@ -70,17 +70,12 @@ struct ClassDetailView: View {
                     .foregroundStyle(Theme.secondary)
                 switch data.grade {
                 case .calculated(let percentage):
-                    let progress = ClassFormat.progressLines(data.progress, letter: data.letter)
+                    let progress = ClassFormat.progressLines(data.progress)
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(ClassFormat.percent(percentage))
                             .font(.largeTitle.weight(.bold).monospacedDigit())
                             .foregroundStyle(Theme.foreground)
-                        if progress != nil {
-                            Text("earned of 100%")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.secondary)
-                        } else if let letter = data.letter {
-                            // Mid-term the letter goes with the average below instead.
+                        if let letter = data.letter {
                             Text(letter)
                                 .font(.title2.weight(.semibold))
                                 .foregroundStyle(Color.accentColor)
@@ -90,12 +85,12 @@ struct ClassDetailView: View {
                         ProgressView(value: progress.graded, total: 100)
                             .tint(Color.accentColor)
                             .accessibilityLabel("Course graded so far")
+                        Text(progress.earnedLine)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.foreground)
                         Text(progress.gradedLine)
                             .font(.footnote)
                             .foregroundStyle(Theme.secondary)
-                        Text(progress.averageLine)
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.foreground)
                         Text(progress.bestLine)
                             .font(.subheadline)
                             .foregroundStyle(Theme.foreground)

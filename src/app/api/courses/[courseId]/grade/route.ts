@@ -95,9 +95,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     grade: assignment.grade,
   }));
 
-  // The student sees what they've earned out of the whole course, with work
-  // still to be graded counting as 0 until it is.
-  const { choice, grade } = calculateCourseGrade(setup, assignments, "earned");
+  // The headline grade is the average on graded work, the same number Canvas
+  // shows; what's earned out of the whole course comes alongside in progress.
+  const { choice, grade } = calculateCourseGrade(setup, assignments);
   // Only an unsupported grade has nothing to break down: the engine gave up
   // on the course as a whole, so per-category figures would be misleading.
   const breakdown =
@@ -105,10 +105,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
       ? buildCategoryBreakdown(choice.setup, assignments)
       : [];
 
-  // The earned grade alone reads like a failing grade early in the term, so a
-  // weighted class also reports how much is graded, the average on it, and the
-  // best grade still possible. The letter follows the average: letters are
-  // about how the student is doing, not how much of the course is done.
+  // A weighted class also reports what's earned out of the whole course (work
+  // not graded yet counting as 0), how much is graded, and the best grade
+  // still possible, so the average is read in context.
   const progress =
     choice.engine === "weighted" && grade.status === "calculated"
       ? gradeProgress(choice.setup, assignments)
@@ -138,10 +137,10 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     engine: choice.engine,
     // The saved setup's cutoffs are the one source of letters, even for a points
     // course, so the label always matches what the grade setup confirmed.
-    letter: progress ? letterGrade(progress.average, cutoffs) : letterForGrade(grade, cutoffs),
+    letter: letterForGrade(grade, cutoffs),
     grade,
     progress: progress
-      ? { graded: progress.graded, average: progress.average, best: progress.best, bestLetter: letterGrade(progress.best, cutoffs) }
+      ? { earned: progress.earned, graded: progress.graded, best: progress.best, bestLetter: letterGrade(progress.best, cutoffs) }
       : null,
     breakdown,
     finalExam,

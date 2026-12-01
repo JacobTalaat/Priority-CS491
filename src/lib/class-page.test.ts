@@ -178,22 +178,22 @@ describe("finalExamOutOfReachNotice", () => {
 });
 
 describe("progressSummary", () => {
-  it("describes a course still being graded, with letters on the average and the best case", () => {
-    expect(progressSummary({ graded: 64, average: 42.6875, best: 63.32, bestLetter: "D" }, "F")).toEqual({
+  it("describes a course still being graded: earned so far, share graded, and the best case", () => {
+    expect(progressSummary({ earned: 27.32, graded: 64, best: 63.32, bestLetter: "D" })).toEqual({
       graded: 64,
+      earnedLine: "27.32 of 100 points earned so far",
       gradedLine: "64% of the course graded so far",
-      averageLine: "Averaging 42.7% on graded work (F)",
       bestLine: "Best you can still finish with: 63.3% (D)",
     });
   });
 
-  it("leaves letters out when the class has no scale", () => {
-    const summary = progressSummary({ graded: 50, average: 90, best: 95, bestLetter: null }, null);
-    expect(summary?.averageLine).toBe("Averaging 90% on graded work");
-    expect(summary?.bestLine).toBe("Best you can still finish with: 95%");
+  it("leaves the letter out when the class has no scale", () => {
+    expect(progressSummary({ earned: 45, graded: 50, best: 95, bestLetter: null })?.bestLine).toBe(
+      "Best you can still finish with: 95%",
+    );
   });
 
   it("is null once everything is graded", () => {
-    expect(progressSummary({ graded: 100, average: 88, best: 88, bestLetter: "B" }, "B")).toBeNull();
+    expect(progressSummary({ earned: 88, graded: 100, best: 88, bestLetter: "B" })).toBeNull();
   });
 });

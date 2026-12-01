@@ -43,13 +43,13 @@ struct ClassGradeResponse: Decodable, Equatable {
     // "student", "canvas", or "syllabus"; missing on an older server.
     let setupSource: String?
     let engine: String
-    // Weighted classes only: the earned grade in context. graded is the share of
-    // the course graded so far (0-100), average the grade on that work, best the
-    // grade if everything left gets full marks. Missing on points classes and
-    // older servers.
+    // Weighted classes only: the average grade in context. earned is what's
+    // earned out of the whole course (work not graded yet at 0), graded the
+    // share of the course graded so far (0-100), best the grade if everything
+    // left gets full marks. Missing on points classes and older servers.
     struct Progress: Decodable, Equatable {
+        let earned: Double
         let graded: Double
-        let average: Double
         let best: Double
         let bestLetter: String?
     }
@@ -130,27 +130,25 @@ enum ClassFormat {
         }
     }
 
-    // The lines under an earned grade while part of the course is still to be
+    // The lines under the grade while part of the course is still to be
     // graded, worded as the website words them. Nil once everything is graded.
     struct ProgressLines: Equatable {
         let graded: Double
+        let earnedLine: String
         let gradedLine: String
-        let averageLine: String
         let bestLine: String
     }
 
-    static func progressLines(_ progress: ClassGradeResponse.Progress?, letter: String?) -> ProgressLines? {
+    static func progressLines(_ progress: ClassGradeResponse.Progress?) -> ProgressLines? {
         guard let progress, progress.graded < 100 else {
             return nil
         }
-        func withLetter(_ text: String, _ mark: String?) -> String {
-            mark.map { "\(text) (\($0))" } ?? text
-        }
+        let best = "Best you can still finish with: \(percent(progress.best))"
         return ProgressLines(
             graded: progress.graded,
+            earnedLine: "\(points(progress.earned)) of 100 points earned so far",
             gradedLine: "\(percent(progress.graded)) of the course graded so far",
-            averageLine: withLetter("Averaging \(percent(progress.average)) on graded work", letter),
-            bestLine: withLetter("Best you can still finish with: \(percent(progress.best))", progress.bestLetter)
+            bestLine: progress.bestLetter.map { "\(best) (\($0))" } ?? best
         )
     }
 

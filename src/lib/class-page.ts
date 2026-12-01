@@ -37,23 +37,25 @@ export function gradeSummary(grade: WeightedGradeResult): { headline: string; de
   };
 }
 
-// The context under an earned grade while part of the course is still to be
-// graded, e.g. "64% of the course graded so far", "Averaging 42.7% on graded
-// work (F)", "Best you can still finish with: 63.3% (D)". Null once
-// everything is graded, when the earned grade and the average are the same.
-export function progressSummary(
-  progress: { graded: number; average: number; best: number; bestLetter: string | null },
-  letter: string | null,
-): { graded: number; gradedLine: string; averageLine: string; bestLine: string } | null {
+// The context under the grade while part of the course is still to be graded,
+// e.g. "27.3 of 100 points earned so far", "64% of the course graded so far",
+// "Best you can still finish with: 63.3% (D)". Null once everything is graded,
+// when the earned grade and the average are the same.
+export function progressSummary(progress: {
+  earned: number;
+  graded: number;
+  best: number;
+  bestLetter: string | null;
+}): { graded: number; earnedLine: string; gradedLine: string; bestLine: string } | null {
   if (progress.graded >= 100) {
     return null;
   }
-  const withLetter = (text: string, mark: string | null) => (mark ? `${text} (${mark})` : text);
+  const best = `Best you can still finish with: ${formatPercent(progress.best)}`;
   return {
     graded: progress.graded,
+    earnedLine: `${pointsFormatter.format(progress.earned)} of 100 points earned so far`,
     gradedLine: `${formatPercent(progress.graded)} of the course graded so far`,
-    averageLine: withLetter(`Averaging ${formatPercent(progress.average)} on graded work`, letter),
-    bestLine: withLetter(`Best you can still finish with: ${formatPercent(progress.best)}`, progress.bestLetter),
+    bestLine: progress.bestLetter ? `${best} (${progress.bestLetter})` : best,
   };
 }
 

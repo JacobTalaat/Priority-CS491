@@ -197,7 +197,7 @@ function GradeOverview({
   const summary = gradeSummary(grade.grade);
   const weighted = grade.engine === "weighted";
   const calculated = grade.grade.status === "calculated";
-  const progress = calculated && grade.progress ? progressSummary(grade.progress, grade.letter) : null;
+  const progress = calculated && grade.progress ? progressSummary(grade.progress) : null;
   return (
     <>
       <div className={styles.gradeBlock}>
@@ -209,11 +209,7 @@ function GradeOverview({
           ) : (
             <span className={styles.grade}>{summary.headline}</span>
           )}
-          {calculated && showGrades && progress ? (
-            <span className={styles.earnedOf}>earned of 100%</span>
-          ) : null}
-          {/* Mid-term the letter goes with the average, not the earned number. */}
-          {calculated && showGrades && !progress && grade.letter !== null ? (
+          {calculated && showGrades && grade.letter !== null ? (
             <span className={styles.gradeLetter}>{grade.letter}</span>
           ) : null}
         </p>
@@ -229,8 +225,8 @@ function GradeOverview({
             >
               <span style={{ width: `${progress.graded}%` }} />
             </div>
+            <p className={styles.progressLine}>{progress.earnedLine}</p>
             <p className={styles.muted}>{progress.gradedLine}</p>
-            <p className={styles.progressLine}>{progress.averageLine}</p>
             <p className={styles.progressLine}>{progress.bestLine}</p>
           </div>
         ) : null}

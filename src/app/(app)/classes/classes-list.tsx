@@ -28,9 +28,9 @@ type CardGrade =
       percentage: number;
       letter: string | null;
       setupConfirmed: boolean;
-      // Set while part of a weighted class is still to be graded: the average on
-      // what's graded, which the letter belongs to.
-      average?: number;
+      // Set while part of a weighted class is still to be graded: what's earned
+      // out of the whole course so far.
+      earned?: number;
     }
   | { status: "loading" }
   | { status: "no-grade" }
@@ -44,7 +44,7 @@ function cardGradeFromResponse(grade: CourseGradeResponse): CardGrade {
       percentage: grade.grade.percentage,
       letter: grade.letter,
       setupConfirmed: grade.setupConfirmed,
-      ...(grade.progress && grade.progress.graded < 100 ? { average: grade.progress.average } : {}),
+      ...(grade.progress && grade.progress.graded < 100 ? { earned: grade.progress.earned } : {}),
     };
   }
   // The class page wordings for the same grade states: nothing graded yet, or a
@@ -239,27 +239,15 @@ function GradeContent({ grade, showGrades }: { grade: CardGrade | undefined; sho
   if (grade.status === "unsupported") {
     return <span className={styles.gradeMuted}>Can’t work out a grade</span>;
   }
-  if (grade.average !== undefined) {
-    // Earned out of the whole course, with the letter next to the average it
-    // belongs to, so an early-term number doesn't read as a failing grade.
-    return (
-      <>
-        <span className={styles.gradeValues}>
-          <span className={styles.gradePercent}>{formatPercent(grade.percentage)} earned</span>
-        </span>
-        <span className={styles.gradeMuted}>
-          Averaging {formatPercent(grade.average)}
-          {grade.letter !== null ? ` (${grade.letter})` : ""} on graded work
-        </span>
-      </>
-    );
-  }
   return (
     <>
       <span className={styles.gradeValues}>
         {grade.letter !== null ? <span className={styles.gradeLetter}>{grade.letter}</span> : null}
         <span className={styles.gradePercent}>{formatPercent(grade.percentage)}</span>
       </span>
+      {grade.earned !== undefined ? (
+        <span className={styles.gradeMuted}>{formatPercent(grade.earned)} of 100 earned so far</span>
+      ) : null}
       {grade.setupConfirmed ? null : (
         // The number is a points total until weights exist, so say so on the card.
         <span className={styles.gradeMuted}>Points only · weights not set up</span>

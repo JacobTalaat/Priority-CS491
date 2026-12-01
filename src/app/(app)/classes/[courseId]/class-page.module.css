@@ -71,11 +71,6 @@
   font-size: 14px;
 }
 
-.earnedOf {
-  color: var(--muted);
-  font-size: 16px;
-}
-
 .progress {
   display: grid;
   gap: 6px;

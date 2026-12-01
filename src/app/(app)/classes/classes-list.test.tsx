@@ -147,21 +147,22 @@ describe("ClassesList grid", () => {
     });
   });
 
-  it("shows the earned grade with the letter on the average while the class is still being graded", async () => {
+  it("shows the average and letter, with what's earned so far, while the class is still being graded", async () => {
     mockGetImportedCourses.mockResolvedValue({ ok: true, status: 200, data: connected });
     mockGetCourseGrade.mockResolvedValue({
       ok: true,
       status: 200,
       data: gradeResponse({
-        grade: { status: "calculated", percentage: 27.32 },
+        grade: { status: "calculated", percentage: 42.6875 },
         letter: "F",
-        progress: { graded: 64, average: 42.6875, best: 63.32, bestLetter: "D" },
+        progress: { earned: 27.32, graded: 64, best: 63.32, bestLetter: "D" },
       }),
     });
     await withMounted(<ClassesList />, async (container) => {
       await waitFor(() => cardsLoaded(container));
-      expect(container.textContent).toContain("27.3% earned");
-      expect(container.textContent).toContain("Averaging 42.7% (F) on graded work");
+      expect(container.textContent).toContain("42.7%");
+      expect(container.textContent).toContain("F");
+      expect(container.textContent).toContain("27.3% of 100 earned so far");
     });
   });
 
