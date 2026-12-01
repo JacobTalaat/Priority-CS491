@@ -31,7 +31,7 @@ function isUniqueViolation(error: unknown): boolean {
 // Bumped whenever the rules for turning a read into a setup change, so a
 // syllabus read under older rules is read once more instead of keeping the
 // old result until the professor replaces it. Saved as part of the fingerprint.
-export const SYLLABUS_RULES_VERSION = 2;
+export const SYLLABUS_RULES_VERSION = 3;
 
 function versioned(fingerprint: string): string {
   return `${fingerprint}#rules${SYLLABUS_RULES_VERSION}`;
