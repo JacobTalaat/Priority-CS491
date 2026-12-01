@@ -366,6 +366,11 @@ export function applySyllabusRead(
   return { form: nextForm, extras: hasExtras ? extras : null, canvasKept };
 }
 
+function gradingNotesOf(course: GradeSetupCourse): { gradingNotes?: string } {
+  const notes = course.gradeSetup?.classDetails.gradingNotes;
+  return typeof notes === "string" && notes.trim() !== "" ? { gradingNotes: notes } : {};
+}
+
 export function WeightsSetup({
   initialCourses,
   initialCourseId,
@@ -575,6 +580,9 @@ export function WeightsSetup({
         )
           ? form.finalExamAssignmentId
           : null,
+        // The form has no notes editor either, so keep the syllabus's grading
+        // notes; the save replaces classDetails as a whole.
+        ...gradingNotesOf(selectedCourse),
       },
       // The form has no rule editor, so keep the rules already saved for this course.
       unsupportedRules: selectedCourse.gradeSetup?.unsupportedRules ?? [],
