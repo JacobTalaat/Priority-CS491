@@ -47,7 +47,7 @@ describe("buildSyllabusSetup", () => {
       { assignmentId: "a3", category: "Exams" },
     ]);
     expect(built!.finalExamWeight).toBe(0);
-    expect(built!.cutoffs).toEqual({ A: 90, B: 80 });
+    expect(built!.cutoffs).toEqual({ A: 90, B: 80, F: 0 });
     expect(built!.classDetails).toMatchObject({
       officeHours: "Tue 2-3pm",
       latePolicy: "10% off per day",
@@ -242,6 +242,22 @@ describe("buildSyllabusSetup", () => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }))).toBeNull();
   });
 
+  it("applies a syllabus with extra credit on top of the 100", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Homework", weight: 30 },
+            { name: "Quizzes", weight: 20 },
+            { name: "Exams", weight: 50 },
+            { name: "In-class activities", weight: 5, extraCredit: true },
+          ],
+        }),
+      }),
+    );
+    expect(built!.categories).toContainEqual({ name: "In-class activities", weight: 5, extraCredit: true });
+  });
+
   it("gives up when a Canvas group drops scores", () => {
     expect(buildSyllabusSetup(input({ groups: [{ name: "Assignments", hasDropRules: true }] }))).toBeNull();
   });
@@ -250,5 +266,17 @@ describe("buildSyllabusSetup", () => {
     const built = buildSyllabusSetup(input({ suggestions: suggestions({ cutoffs: { A: 190 } }) }));
     expect(built).not.toBeNull();
     expect(built!.cutoffs).toEqual({});
+  });
+
+  it("adds an implied F at 0 when the scale stops above it", () => {
+    const built = buildSyllabusSetup(input({ suggestions: suggestions({ cutoffs: { A: 80, D: 45 } }) }));
+    expect(built!.cutoffs).toEqual({ A: 80, D: 45, F: 0 });
+  });
+
+  it("keeps a scale that already has a bottom", () => {
+    const withF = buildSyllabusSetup(input({ suggestions: suggestions({ cutoffs: { A: 90, F: 50 } }) }));
+    expect(withF!.cutoffs).toEqual({ A: 90, F: 50 });
+    const withZero = buildSyllabusSetup(input({ suggestions: suggestions({ cutoffs: { A: 90, E: 0 } }) }));
+    expect(withZero!.cutoffs).toEqual({ A: 90, E: 0 });
   });
 });

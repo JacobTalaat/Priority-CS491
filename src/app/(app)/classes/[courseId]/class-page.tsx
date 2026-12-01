@@ -14,6 +14,7 @@ import {
   gradeSummary,
   scoreText,
   shareText,
+  progressSummary,
   weightedNote,
 } from "@/lib/class-page";
 import { describeFinalExamResult } from "@/lib/final-exam-solver";
@@ -196,6 +197,7 @@ function GradeOverview({
   const summary = gradeSummary(grade.grade);
   const weighted = grade.engine === "weighted";
   const calculated = grade.grade.status === "calculated";
+  const progress = calculated && grade.progress ? progressSummary(grade.progress) : null;
   return (
     <>
       <div className={styles.gradeBlock}>
@@ -208,9 +210,40 @@ function GradeOverview({
             <span className={styles.grade}>{summary.headline}</span>
           )}
           {calculated && showGrades && grade.letter !== null ? (
-            <span className={styles.gradeLetter}>{grade.letter}</span>
+            <span className={styles.gradeLetter} data-tier={grade.letterTier ?? undefined}>
+              {grade.letter}
+            </span>
           ) : null}
         </p>
+        {showGrades && progress ? (
+          <div className={styles.progress}>
+            <div
+              className={styles.progressBar}
+              role="progressbar"
+              aria-label="Course graded so far"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress.graded}
+            >
+              <span style={{ width: `${progress.graded}%` }} />
+            </div>
+            <p className={styles.progressLine}>{progress.earnedLine}</p>
+            <p className={styles.muted}>{progress.gradedLine}</p>
+            <p className={styles.progressLine}>
+              {progress.bestText}
+              {progress.bestLetter ? (
+                <>
+                  {" "}
+                  (
+                  <span className={styles.gradeLetterInline} data-tier={grade.progress?.bestLetterTier ?? undefined}>
+                    {progress.bestLetter}
+                  </span>
+                  )
+                </>
+              ) : null}
+            </p>
+          </div>
+        ) : null}
         {summary.detail ? <p className={styles.muted}>{summary.detail}</p> : null}
         <p className={styles.muted}>
           {weighted
@@ -230,7 +263,11 @@ function GradeOverview({
               title={category.category}
               // The weight ("60% of grade") is setup, not a grade figure, so it stays.
               meta={showGrades ? categoryLine(category) : "Grade hidden"}
-              trailing={`${formatPercent(category.weight)} of grade`}
+              trailing={
+                category.extraCredit === true
+                  ? `Up to +${formatPercent(category.weight)} extra credit`
+                  : `${formatPercent(category.weight)} of grade`
+              }
             />
           ))}
         </List>

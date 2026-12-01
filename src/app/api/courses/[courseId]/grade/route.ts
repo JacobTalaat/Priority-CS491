@@ -3,10 +3,15 @@ import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseSavedSetup, withFinalExamCategory } from "@/lib/grade-setup";
 import { type WeightedGradeResult } from "@/lib/weighted-grade";
-import { buildCategoryBreakdown, calculateCourseGrade, type CategoryBreakdown } from "@/lib/grade-engine";
+import {
+  buildCategoryBreakdown,
+  calculateCourseGrade,
+  gradeProgress,
+  type CategoryBreakdown,
+} from "@/lib/grade-engine";
 import { readFinalExamAssignmentId, solveFinalExam, type FinalExamResult } from "@/lib/final-exam-solver";
 import { assignmentShares, type AssignmentShare } from "@/lib/grade-share";
-import { letterForGrade } from "@/lib/letter-grade";
+import { letterForGrade, letterGrade, letterTier, type LetterTier } from "@/lib/letter-grade";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +30,15 @@ type GradeResponse = {
   setupSource: "student" | "canvas" | "syllabus" | null;
   engine: "weighted" | "points";
   letter: string | null;
+  letterTier: LetterTier | null;
   grade: WeightedGradeResult;
+  progress: {
+    earned: number;
+    graded: number;
+    best: number;
+    bestLetter: string | null;
+    bestLetterTier: LetterTier | null;
+  } | null;
   breakdown: CategoryBreakdown[];
   finalExam: FinalExamResult;
   shares: AssignmentShare[];
@@ -90,6 +103,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     grade: assignment.grade,
   }));
 
+  // The headline grade is the average on graded work, the same number Canvas
+  // shows; what's earned out of the whole course comes alongside in progress.
   const { choice, grade } = calculateCourseGrade(setup, assignments);
   // Only an unsupported grade has nothing to break down: the engine gave up
   // on the course as a whole, so per-category figures would be misleading.
@@ -97,6 +112,17 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     choice.engine === "weighted" && grade.status !== "unsupported"
       ? buildCategoryBreakdown(choice.setup, assignments)
       : [];
+
+  // A weighted class also reports what's earned out of the whole course (work
+  // not graded yet counting as 0), how much is graded, and the best grade
+  // still possible, so the average is read in context.
+  const progress =
+    choice.engine === "weighted" && grade.status === "calculated"
+      ? gradeProgress(choice.setup, assignments)
+      : null;
+  const cutoffs = setup?.cutoffs ?? {};
+  const letter = letterForGrade(grade, cutoffs);
+  const bestLetter = progress ? letterGrade(progress.best, cutoffs) : null;
 
   // The cutoffs and the picked final both come from the saved setup, so a
   // points course with a confirmed setup can still get final exam planning.
@@ -121,8 +147,19 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     engine: choice.engine,
     // The saved setup's cutoffs are the one source of letters, even for a points
     // course, so the label always matches what the grade setup confirmed.
-    letter: letterForGrade(grade, setup?.cutoffs ?? {}),
+    letter,
+    // Where the letter sits in this class's scale, so clients color it alike.
+    letterTier: letterTier(letter, cutoffs),
     grade,
+    progress: progress
+      ? {
+          earned: progress.earned,
+          graded: progress.graded,
+          best: progress.best,
+          bestLetter,
+          bestLetterTier: letterTier(bestLetter, cutoffs),
+        }
+      : null,
     breakdown,
     finalExam,
     shares: assignmentShares(setup, assignments),

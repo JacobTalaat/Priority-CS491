@@ -9,6 +9,7 @@
   --divider: rgba(233, 236, 236, 0.1);
   --danger: #e08a7e;
   --warning: #e2b86b;
+  --success: #9fd38a;
   --radius: 3px;
   --page-gutter: 48px;
 }
@@ -24,6 +25,7 @@ html[data-theme="light"] {
   --divider: rgba(20, 22, 24, 0.1);
   --danger: #a8382b;
   --warning: #8a5a00;
+  --success: #3d7a1f;
 }
 
 * {

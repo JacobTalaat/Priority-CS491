@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { letterForGrade, letterGrade } from "./letter-grade";
+import { letterForGrade, letterGrade, letterTier } from "./letter-grade";
 
 describe("letterGrade", () => {
   it("picks the highest cutoff the percentage reaches", () => {
@@ -62,5 +62,31 @@ describe("letterForGrade", () => {
   it("returns null when the grade is not calculated", () => {
     expect(letterForGrade({ status: "insufficient-data" }, { A: 90 })).toBeNull();
     expect(letterForGrade({ status: "unsupported", reason: "unsupported-rule" }, { A: 90 })).toBeNull();
+  });
+});
+
+describe("letterTier", () => {
+  const scale = { A: 90, "A-": 87, "B+": 84, B: 80, C: 70, D: 60, F: 0 };
+
+  it("ranks letter families in the class's own scale", () => {
+    expect(letterTier("A", scale)).toBe("top");
+    expect(letterTier("A-", scale)).toBe("top");
+    expect(letterTier("B+", scale)).toBe("good");
+    expect(letterTier("C", scale)).toBe("fair");
+    expect(letterTier("D", scale)).toBe("low");
+    expect(letterTier("F", scale)).toBe("low");
+  });
+
+  it("follows the scale, not the letter's name", () => {
+    expect(letterTier("B", { A: 90, B: 80 })).toBe("good");
+    expect(letterTier("P", { P: 60, F: 0 })).toBe("top");
+    expect(letterTier("F", { P: 60, F: 0 })).toBe("low");
+    expect(letterTier("E", { A: 90, B: 80, C: 70, E: 0 })).toBe("low");
+  });
+
+  it("is null without a letter or for one the scale doesn't have", () => {
+    expect(letterTier(null, scale)).toBeNull();
+    expect(letterTier("A+", scale)).toBeNull();
+    expect(letterTier("A", {})).toBeNull();
   });
 });

@@ -117,7 +117,9 @@ describe("GET /api/courses/[courseId]/grade", () => {
       setupSource: "student",
       engine: "weighted",
       letter: "B",
+      letterTier: "good",
       grade: { status: "calculated", percentage: 80.4 },
+      progress: { earned: 80.4, graded: 100, best: 80.4, bestLetter: "B", bestLetterTier: "good" },
       breakdown: [
         { category: "Homework", weight: 40, percentage: 81, pointsEarned: 81, pointsPossible: 100, gradedCount: 2, ungradedCount: 0 },
         { category: "Exams", weight: 60, percentage: 80, pointsEarned: 120, pointsPossible: 150, gradedCount: 1, ungradedCount: 0 },
@@ -132,12 +134,13 @@ describe("GET /api/courses/[courseId]/grade", () => {
   });
 
   it("carries the letter the saved cutoffs give the calculated grade, an exact boundary included", async () => {
-    // Homework: 90%, Exams: 60% of weight with nothing graded, overall 90 — exactly the A cutoff.
+    // Homework: 90%, Exams: 90%, overall 90 — exactly the A cutoff.
     mockCourseFindFirst.mockResolvedValue(
       courseRow({
         assignments: [
           { id: "hw-1", pointsPossible: 50, grade: { score: 45 } },
           { id: "hw-2", pointsPossible: 50, grade: { score: 45 } },
+          { id: "exam-1", pointsPossible: 150, grade: { score: 135 } },
         ],
       }),
     );
@@ -201,7 +204,9 @@ describe("GET /api/courses/[courseId]/grade", () => {
       setupSource: null,
       engine: "points",
       letter: null,
+      letterTier: null,
       grade: { status: "calculated", percentage: 75 },
+      progress: null,
       breakdown: [],
       finalExam: { status: "no-final" },
       shares: [
@@ -254,7 +259,9 @@ describe("GET /api/courses/[courseId]/grade", () => {
       setupSource: "student",
       engine: "weighted",
       letter: null,
+      letterTier: null,
       grade: { status: "insufficient-data" },
+      progress: null,
       breakdown: [
         { category: "Homework", weight: 40, percentage: null, pointsEarned: 0, pointsPossible: 0, gradedCount: 0, ungradedCount: 1 },
         { category: "Exams", weight: 60, percentage: null, pointsEarned: 0, pointsPossible: 0, gradedCount: 0, ungradedCount: 1 },
@@ -424,9 +431,12 @@ describe("GET /api/courses/[courseId]/grade", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    // Only homework is graded, so its 70% fills the whole grade: the ungraded final never
-    // acts like a zero.
+    // Only homework is graded, so its 70% is the grade: the ungraded final never acts like
+    // a zero there. Progress says 49 of 100 points are earned so far (70% of homework's 70)
+    // and full marks on the final would finish at 79.
     expect(body.grade).toEqual({ status: "calculated", percentage: 70 });
+    expect(body.progress).toEqual({ earned: 49, graded: 70, best: 79, bestLetter: null, bestLetterTier: null });
+    expect(body.letter).toBeNull();
     expect(body.breakdown).toEqual([
       { category: "Homework", weight: 70, percentage: 70, pointsEarned: 70, pointsPossible: 100, gradedCount: 1, ungradedCount: 0 },
       { category: "Final exam", weight: 30, percentage: null, pointsEarned: 0, pointsPossible: 0, gradedCount: 0, ungradedCount: 1 },
@@ -488,7 +498,9 @@ describe("GET /api/courses/[courseId]/grade", () => {
       setupSource: "student",
       engine: "points",
       letter: null,
+      letterTier: null,
       grade: { status: "calculated", percentage: 75 },
+      progress: null,
       breakdown: [],
       finalExam: { status: "no-final" },
       shares: [

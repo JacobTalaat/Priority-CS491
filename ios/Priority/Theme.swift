@@ -32,6 +32,10 @@ enum Theme {
         UIColor(red: 168 / 255, green: 56 / 255, blue: 43 / 255, alpha: 1),
         UIColor(red: 242 / 255, green: 112 / 255, blue: 102 / 255, alpha: 1)
     )
+    static let success = dynamic(
+        UIColor(red: 61 / 255, green: 122 / 255, blue: 31 / 255, alpha: 1),
+        UIColor(red: 159 / 255, green: 211 / 255, blue: 138 / 255, alpha: 1)
+    )
     static let warning = dynamic(
         UIColor(red: 138 / 255, green: 90 / 255, blue: 0, alpha: 1),
         UIColor(red: 232 / 255, green: 178 / 255, blue: 92 / 255, alpha: 1)

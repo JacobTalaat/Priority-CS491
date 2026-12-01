@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // GET /api/canvas/courses
 struct ClassListResponse: Decodable, Equatable {
@@ -34,6 +35,8 @@ struct ClassGradeResponse: Decodable, Equatable {
         let pointsPossible: Double
         let gradedCount: Int
         let ungradedCount: Int
+        // A bonus on top of the 100; missing on ordinary categories and older servers.
+        let extraCredit: Bool?
     }
 
     let course: Course
@@ -41,8 +44,24 @@ struct ClassGradeResponse: Decodable, Equatable {
     // "student", "canvas", or "syllabus"; missing on an older server.
     let setupSource: String?
     let engine: String
+    // Weighted classes only: the average grade in context. earned is what's
+    // earned out of the whole course (work not graded yet at 0), graded the
+    // share of the course graded so far (0-100), best the grade if everything
+    // left gets full marks. Missing on points classes and older servers.
+    struct Progress: Decodable, Equatable {
+        let earned: Double
+        let graded: Double
+        let best: Double
+        let bestLetter: String?
+        var bestLetterTier: String? = nil
+    }
+
     let letter: String?
+    // "top", "good", "fair" or "low": where the letter sits in the class's
+    // scale, for its color. Missing on older servers.
+    var letterTier: String? = nil
     let grade: ClassGrade
+    var progress: Progress? = nil
     let breakdown: [Category]
 
     static func parse(_ data: Data) -> ClassGradeResponse? {
@@ -84,8 +103,26 @@ enum ClassFormat {
         return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 
+    // The website's letter colors: green, accent, amber, red by tier.
+    static func letterColor(_ tier: String?) -> Color {
+        switch tier {
+        case "top": return Theme.success
+        case "good": return Color.accentColor
+        case "fair": return Theme.warning
+        case "low": return Theme.danger
+        default: return Theme.foreground
+        }
+    }
+
     static func percent(_ value: Double) -> String {
         "\(number(value, maxDigits: 1))%"
+    }
+
+    // The website's wording for a category's weight on the class screen.
+    static func weightLabel(_ category: ClassGradeResponse.Category) -> String {
+        category.extraCredit == true
+            ? "Up to +\(percent(category.weight)) extra credit"
+            : "\(percent(category.weight)) of grade"
     }
 
     private static func points(_ value: Double) -> String {
@@ -107,6 +144,28 @@ enum ClassFormat {
         default:
             return "Weighted by the grade setup you confirmed."
         }
+    }
+
+    // The lines under the grade while part of the course is still to be
+    // graded, worded as the website words them. Nil once everything is graded.
+    struct ProgressLines: Equatable {
+        let graded: Double
+        let earnedLine: String
+        let gradedLine: String
+        let bestLine: String
+    }
+
+    static func progressLines(_ progress: ClassGradeResponse.Progress?) -> ProgressLines? {
+        guard let progress, progress.graded < 100 else {
+            return nil
+        }
+        let best = "Best you can still finish with: \(percent(progress.best))"
+        return ProgressLines(
+            graded: progress.graded,
+            earnedLine: "\(points(progress.earned)) of 100 points earned so far",
+            gradedLine: "\(percent(progress.graded)) of the course graded so far",
+            bestLine: progress.bestLetter.map { "\(best) (\($0))" } ?? best
+        )
     }
 
     static func unsupportedDetail(_ reason: String?) -> String {

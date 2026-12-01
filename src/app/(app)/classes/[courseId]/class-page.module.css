@@ -71,6 +71,30 @@
   font-size: 14px;
 }
 
+.progress {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.progressBar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--divider);
+  overflow: hidden;
+  max-width: 420px;
+}
+
+.progressBar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.progressLine {
+  font-size: 15px;
+}
+
 .gradeLetter {
   font-size: clamp(28px, 4vw, 36px);
   font-weight: 700;
@@ -156,4 +180,30 @@
     grid-template-columns: 1fr;
     gap: 2px;
   }
+}
+
+/* A letter's color says where it sits in the class's own scale. The letter
+   itself is always shown, so the color is never the only signal. */
+.gradeLetterInline {
+  font-weight: 700;
+}
+
+.gradeLetter[data-tier="top"],
+.gradeLetterInline[data-tier="top"] {
+  color: var(--success);
+}
+
+.gradeLetter[data-tier="good"],
+.gradeLetterInline[data-tier="good"] {
+  color: var(--accent);
+}
+
+.gradeLetter[data-tier="fair"],
+.gradeLetterInline[data-tier="fair"] {
+  color: var(--warning);
+}
+
+.gradeLetter[data-tier="low"],
+.gradeLetterInline[data-tier="low"] {
+  color: var(--danger);
 }

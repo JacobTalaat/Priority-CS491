@@ -1,4 +1,4 @@
-import type { GradeSetupPayload } from "@/lib/grade-setup";
+import { isExtraCredit, type GradeSetupPayload } from "@/lib/grade-setup";
 import { calculatePointsGrade } from "@/lib/points-grade";
 import {
   calculateWeightedGrade,
@@ -19,12 +19,16 @@ export type CategoryBreakdown = {
   pointsPossible: number;
   gradedCount: number;
   ungradedCount: number;
+  // A bonus on top of the 100; only present when true.
+  extraCredit?: true;
 };
 
 // A weighted grade needs at least one category with a real weight; a setup
 // whose weights are all zero or unusable can only fall back to points.
 export function hasUsableCategoryWeights(setup: GradeSetupPayload): boolean {
-  return setup.categories.some((category) => Number.isFinite(category.weight) && category.weight > 0);
+  return setup.categories.some(
+    (category) => !isExtraCredit(category) && Number.isFinite(category.weight) && category.weight > 0,
+  );
 }
 
 // No confirmed setup, or one whose categories carry no usable weight, means
@@ -111,6 +115,104 @@ export function buildCategoryBreakdown(
       pointsPossible,
       gradedCount,
       ungradedCount,
+      ...(isExtraCredit(category) ? { extraCredit: true as const } : {}),
     };
   });
+}
+
+// How far through a weighted course the student is, to read the average in
+// context. Each category is measured by points, so a category with 2 of 3
+// homeworks graded counts as two thirds graded, not all or nothing:
+// - earned: points earned out of the whole course, with every assignment not
+//   graded yet (and any category with nothing posted) counting as 0.
+// - graded: the share of the course's weight whose points are graded, 0-100.
+// - average: the graded average, the same as the class grade.
+// - best: earned plus full marks on everything not graded yet.
+// Only assignments already posted in Canvas are known; work not posted yet
+// can't be counted. Extra credit adds its earned bonus to earned and best, and
+// is left out of graded. Null when the average can't be calculated.
+export type GradeProgress = {
+  earned: number;
+  graded: number;
+  average: number;
+  best: number;
+};
+
+export function gradeProgress(
+  setup: GradeSetupPayload,
+  assignments: readonly GradeAssignment[],
+): GradeProgress | null {
+  const average = calculateWeightedGrade(setup, assignments);
+  if (average.status !== "calculated") {
+    return null;
+  }
+  const usable = (weight: number) => Number.isFinite(weight) && weight > 0;
+  const assignmentsById = new Map(assignments.map((assignment) => [assignment.id, assignment]));
+
+  let courseWeight = usable(setup.finalExamWeight) ? setup.finalExamWeight : 0;
+  // A final exam weight held outside the categories is still to come.
+  let remaining = courseWeight;
+  let earned = 0;
+  let graded = 0;
+  let bonus = 0;
+
+  for (const category of setup.categories) {
+    if (!usable(category.weight)) {
+      continue;
+    }
+    let earnedPoints = 0;
+    let gradedPossible = 0;
+    let ungradedPossible = 0;
+    for (const mapping of setup.assignmentMappings) {
+      if (mapping.category !== category.name) {
+        continue;
+      }
+      const assignment = assignmentsById.get(mapping.assignmentId);
+      if (!assignment) {
+        continue;
+      }
+      const possible =
+        Number.isFinite(assignment.pointsPossible) && assignment.pointsPossible > 0 ? assignment.pointsPossible : 0;
+      const score = assignment.grade?.score;
+      if (typeof score !== "number" || !Number.isFinite(score)) {
+        ungradedPossible += possible;
+        continue;
+      }
+      // The same Canvas rules as the grade: a score above points possible
+      // counts as-is, and a score on a 0-point assignment is pure bonus.
+      earnedPoints += Math.max(score, 0);
+      gradedPossible += possible;
+    }
+
+    if (isExtraCredit(category)) {
+      // Optional and on top of the 100: what's earned counts, the rest isn't owed.
+      if (gradedPossible > 0) {
+        bonus += (earnedPoints / gradedPossible) * category.weight;
+      }
+      continue;
+    }
+
+    courseWeight += category.weight;
+    const totalPossible = gradedPossible + ungradedPossible;
+    if (totalPossible <= 0) {
+      // Nothing with points posted yet: all of this weight is still to come.
+      remaining += category.weight;
+      continue;
+    }
+    earned += (earnedPoints / totalPossible) * category.weight;
+    graded += (gradedPossible / totalPossible) * category.weight;
+    remaining += (ungradedPossible / totalPossible) * category.weight;
+  }
+
+  if (courseWeight <= 0) {
+    return null;
+  }
+  const scale = 100 / courseWeight;
+  const earnedPercentage = earned * scale + bonus;
+  return {
+    earned: roundPercentage(earnedPercentage),
+    graded: roundPercentage(Math.min(100, graded * scale)),
+    average: average.percentage,
+    best: roundPercentage(earnedPercentage + remaining * scale),
+  };
 }
