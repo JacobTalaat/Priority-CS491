@@ -1,3 +1,4 @@
+import { boundaryPart } from "@/lib/item-reason";
 import type { RankedItem } from "@/lib/ranking";
 
 export type NotificationPreferences = {
@@ -123,7 +124,15 @@ function shareClause(share: number | null): string {
 function tonightBody(item: RankedItem, duePhrase: string): string {
   const suffix = ` (${course(item.courseName)}) — ${duePhrase}${shareClause(item.share)}.`;
   const [title] = fitNames("Start with ", suffix, [item.title]);
-  return bounded(`Start with ${title}${suffix}`);
+  const base = `Start with ${title}${suffix}`;
+  // The boundary rides on the ranked item (ranking-data attaches it after
+  // ranking) and the clause reuses the ranked list's wording; it is only used
+  // when the whole body still fits the push cap, else today's body is kept.
+  if (!item.boundary) {
+    return bounded(base);
+  }
+  const withClause = `Start with ${title} (${course(item.courseName)}) — ${duePhrase}${shareClause(item.share)}, ${boundaryPart(item.boundary)}.`;
+  return Array.from(withClause).length < BODY_LIMIT ? withClause : bounded(base);
 }
 
 // The item Tonight names: the first ranked item that is overdue or due today

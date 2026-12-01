@@ -123,7 +123,9 @@ function articleFor(letter: string): string {
   return AN_LETTERS.has(letter[0].toUpperCase()) ? "an" : "a";
 }
 
-function boundaryPart(boundary: ReasonBoundary): string {
+// Shared so the nightly push can say the boundary exactly the way the ranked
+// list's reason says it, instead of growing a second phrasing.
+export function boundaryPart(boundary: ReasonBoundary): string {
   if (boundary.direction === "at-risk") {
     return `could drop you below ${articleFor(boundary.letter)} ${boundary.letter}`;
   }
