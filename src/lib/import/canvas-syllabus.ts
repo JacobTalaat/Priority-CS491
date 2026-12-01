@@ -28,7 +28,8 @@ type CanvasFile = {
 // A syllabus page shorter than this is usually "see the attached PDF".
 const MIN_PAGE_TEXT_CHARS = 300;
 const MAX_REDIRECTS = 5;
-const SYLLABUS_NAME = /syllab/i;
+// "Syllabus", or what some professors call it instead ("course_outline_CS435.pdf").
+const SYLLABUS_NAME = /syllab|course[\s_-]*(outline|info\b|information)/i;
 const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 // Hidden tabs and missing pages answer 401/403/404; none of that is a reason
@@ -69,12 +70,22 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-// Canvas file links in a page body, in order: /files/123 or /courses/9/files/123.
-export function linkedFileIds(html: string): string[] {
+// Canvas file links in a page body, in order: /files/123 or /courses/9/files/123,
+// relative or on the Canvas host. A /files/ path on another site is not a
+// Canvas file.
+export function linkedFileIds(html: string, baseUrl: string): string[] {
+  const canvasHost = new URL(baseUrl).host;
   const ids: string[] = [];
-  for (const match of html.matchAll(/\/files\/(\d+)/g)) {
-    if (!ids.includes(match[1])) {
-      ids.push(match[1]);
+  for (const match of html.matchAll(/(?:href|src)\s*=\s*["']([^"']+)["']/gi)) {
+    let url: URL;
+    try {
+      url = new URL(match[1].replace(/&amp;/g, "&"), baseUrl);
+    } catch {
+      continue;
+    }
+    const id = url.host === canvasHost ? /\/files\/(\d+)/.exec(url.pathname)?.[1] : undefined;
+    if (id && !ids.includes(id)) {
+      ids.push(id);
     }
   }
   return ids;
@@ -241,7 +252,7 @@ async function fromHtml(
   requireWeights: boolean,
 ): Promise<FoundSyllabus | null> {
   const linked: CanvasFile[] = [];
-  for (const id of linkedFileIds(html).slice(0, 10)) {
+  for (const id of linkedFileIds(html, credentials.baseUrl).slice(0, 10)) {
     const file = await fileById(credentials, id);
     if (isUsableDocument(file)) {
       linked.push(file);
@@ -305,9 +316,16 @@ export async function findCanvasSyllabus(
     }
   }
 
-  const files = await tryCanvas(credentials, `/api/v1/courses/${course}/files?search_term=syllabus&per_page=20`);
-  if (Array.isArray(files)) {
-    const pdfs = (files as CanvasFile[]).filter(isUsableDocument);
+  const files: CanvasFile[] = [];
+  for (const term of ["syllabus", "outline"]) {
+    const found = await tryCanvas(credentials, `/api/v1/courses/${course}/files?search_term=${term}&per_page=20`);
+    if (Array.isArray(found)) {
+      files.push(...(found as CanvasFile[]));
+    }
+  }
+  if (files.length > 0) {
+    // "outline" also finds lecture outlines; only a course outline counts.
+    const pdfs = files.filter((file) => isUsableDocument(file) && SYLLABUS_NAME.test(fileName(file)));
     pdfs.sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
     if (pdfs.length > 0) {
       return pdfResult(credentials, pdfs[0]);

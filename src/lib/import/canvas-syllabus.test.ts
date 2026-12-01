@@ -184,6 +184,38 @@ describe("findCanvasSyllabus", () => {
     expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "Syllabus.docx" });
   });
 
+  it("finds a course outline in a module, the name some professors use", async () => {
+    routes({
+      "/api/v1/courses/55/modules?include[]=items&per_page=50": [
+        { id: 1, items: [{ title: "0-Introduction.pptx", type: "File", content_id: 1 }, { title: "course_outline_CS435-001.pdf", type: "File", content_id: 2 }] },
+      ],
+      "/api/v1/files/2": pdfFile(2, "course_outline_CS435-001.pdf"),
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ kind: "file", fileName: "course_outline_CS435-001.pdf" });
+    expect(mockCanvasFetch).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), "/api/v1/files/1");
+  });
+
+  it("finds a course outline in Files but not a lecture outline", async () => {
+    routes({
+      "/api/v1/courses/55/files?search_term=outline&per_page=20": [
+        pdfFile(3, "Week 3 lecture outline.pdf", "2026-10-01T00:00:00Z"),
+        pdfFile(4, "Course Outline Fall 2026.pdf", "2026-08-20T00:00:00Z"),
+      ],
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ fileName: "Course Outline Fall 2026.pdf" });
+  });
+
+  it("skips a Syllabus tab link to a /files/ path on another site", async () => {
+    routes({
+      "/api/v1/courses/55?include[]=syllabus_body": {
+        syllabus_body: '<a href="https://njit.example.org/files/11020/guide.pdf">guide</a><a href="https://canvas.example.edu/courses/55/files/9?wrap=1">syllabus</a>',
+      },
+      "/api/v1/files/9": pdfFile(9, "CS485 Syllabus.pdf"),
+    });
+    expect(await findCanvasSyllabus(CREDENTIALS, "55")).toMatchObject({ fileName: "CS485 Syllabus.pdf" });
+    expect(mockCanvasFetch).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), "/api/v1/files/11020");
+  });
+
   it("searches pages last", async () => {
     routes({
       "/api/v1/courses/55/pages?search_term=syllabus&per_page=10": [{ url: "syllabus", title: "Syllabus" }],
@@ -257,7 +289,18 @@ describe("helpers", () => {
   });
 
   it("lists linked Canvas file ids once each", () => {
-    expect(linkedFileIds('<a href="/courses/1/files/5">a</a><a href="https://c.edu/files/5/download">b</a><a href="/files/8">c</a>')).toEqual(["5", "8"]);
+    expect(
+      linkedFileIds(
+        '<a href="/courses/1/files/5">a</a><a href="https://canvas.example.edu/files/5/download">b</a><a href="/files/8?wrap=1&amp;x=1">c</a>',
+        CREDENTIALS.baseUrl,
+      ),
+    ).toEqual(["5", "8"]);
+  });
+
+  it("ignores /files/ paths on other sites", () => {
+    expect(
+      linkedFileIds('<a href="https://my.uq.edu.au/files/11020/guide.pdf">guide</a><a href="/courses/1/files/7">s</a>', CREDENTIALS.baseUrl),
+    ).toEqual(["7"]);
   });
 
   it("finds Google file ids however they are linked", () => {
