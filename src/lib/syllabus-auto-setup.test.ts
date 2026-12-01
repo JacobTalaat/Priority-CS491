@@ -194,6 +194,7 @@ describe("buildSyllabusSetup", () => {
     "Each absence after three drops your grade by one percentage point.",
     "Late work drops 10% per day.",
     "Missing the lab drops a letter grade.",
+    "Class attendance is mandatory. Each absence will result in a drop of one full percentage grade.",
     "Attendance is required; see the grading scale above.",
     "Extra credit is added on top of the final grade.",
     "Extra credit is excluded from the regular category weights.",
