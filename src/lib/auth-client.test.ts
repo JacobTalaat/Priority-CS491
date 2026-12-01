@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SERVICE_UNREACHABLE, SIGN_IN_UNAVAILABLE, TOO_MANY_ATTEMPTS } from "./auth-errors";
 
 const {
   mockCreateClient,
@@ -94,6 +95,7 @@ describe("signUp", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("creates the account with Supabase Auth and returns its access token", async () => {
@@ -123,6 +125,17 @@ describe("signUp", () => {
     expect(mockSignUp).toHaveBeenCalledWith(
       expect.objectContaining({
         options: { emailRedirectTo: "http://localhost:3000/auth/confirm" },
+      }),
+    );
+  });
+
+  it("points the confirmation email at NEXT_PUBLIC_SITE_URL when it's set, so any device can open it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://priority.example.edu/");
+    mockSignUp.mockResolvedValue({ data: { session: null, user: null }, error: null });
+    await signUp({ email: "student@njit.edu", password: "12345678" });
+    expect(mockSignUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: { emailRedirectTo: "https://priority.example.edu/auth/confirm" },
       }),
     );
   });
@@ -161,7 +174,7 @@ describe("signUp", () => {
     expect(result.fieldErrors.password).toMatch(/Password is too weak/);
   });
 
-  it("keeps other failures generic", async () => {
+  it("says sign ups are off instead of blaming the email or password", async () => {
     mockSignUp.mockResolvedValue({
       data: { user: null },
       error: { message: "Signups not allowed", status: 403 },
@@ -170,8 +183,29 @@ describe("signUp", () => {
     expect(result).toEqual({
       ok: false,
       fieldErrors: {},
-      formError: "Check your email and password and try again.",
+      formError: "New accounts can't be created right now.",
     });
+  });
+
+  it("says the problem is on Priority's side when Supabase rejects the app's key", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockSignUp.mockResolvedValue({ data: { user: null }, error: { message: "Invalid API key", status: 401 } });
+    const result = await signUp({ email: "student@njit.edu", password: "12345678" });
+    expect(result).toEqual({ ok: false, fieldErrors: {}, formError: SIGN_IN_UNAVAILABLE });
+    // Logged for whoever runs the app, without the student's email.
+    expect(consoleError).toHaveBeenCalledWith("Supabase Auth could not complete the request", {
+      flow: "signup",
+      status: 401,
+      code: undefined,
+    });
+    expect(JSON.stringify(consoleError.mock.calls)).not.toContain("student@njit.edu");
+    consoleError.mockRestore();
+  });
+
+  it("answers instead of throwing when sign up can't even start", async () => {
+    mockSignUp.mockRejectedValue(new TypeError("Failed to fetch"));
+    const result = await signUp({ email: "student@njit.edu", password: "12345678" });
+    expect(result).toEqual({ ok: false, fieldErrors: {}, formError: SERVICE_UNREACHABLE });
   });
 });
 
@@ -237,6 +271,32 @@ describe("logIn", () => {
     });
   });
 
+  it("doesn't blame the password when the service is down or rate limited", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockSignInWithPassword.mockResolvedValue({ data: { user: null }, error: { message: "Invalid API key", status: 401 } });
+    expect(await logIn({ email: "student@njit.edu", password: "12345678" })).toEqual({
+      ok: false,
+      fieldErrors: {},
+      formError: SIGN_IN_UNAVAILABLE,
+    });
+    mockSignInWithPassword.mockResolvedValue({
+      data: { user: null },
+      error: { message: "Request rate limit reached", status: 429, code: "over_request_rate_limit" },
+    });
+    expect(await logIn({ email: "student@njit.edu", password: "12345678" })).toEqual({
+      ok: false,
+      fieldErrors: {},
+      formError: TOO_MANY_ATTEMPTS,
+    });
+    mockSignInWithPassword.mockRejectedValue(new TypeError("Failed to fetch"));
+    expect(await logIn({ email: "student@njit.edu", password: "12345678" })).toEqual({
+      ok: false,
+      fieldErrors: {},
+      formError: SERVICE_UNREACHABLE,
+    });
+    consoleError.mockRestore();
+  });
+
   it("treats a missing session as a failed log in", async () => {
     mockSignInWithPassword.mockResolvedValue({
       data: { session: null, user: null },
@@ -263,6 +323,16 @@ describe("sendPasswordResetEmail", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("sends the reset link to NEXT_PUBLIC_SITE_URL when it's set", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://priority-app.example.com");
+    mockResetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
+    await sendPasswordResetEmail("student@njit.edu");
+    expect(mockResetPasswordForEmail).toHaveBeenCalledWith("student@njit.edu", {
+      redirectTo: "https://priority-app.example.com/reset-password",
+    });
   });
 
   it("sends the link with a redirect back to /reset-password", async () => {
@@ -520,6 +590,21 @@ describe("resendConfirmation", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("resends to NEXT_PUBLIC_SITE_URL when it's set", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://priority.example.edu");
+    mockResend.mockResolvedValue({ error: null });
+    await resendConfirmation("student@njit.edu");
+    expect(mockResend).toHaveBeenCalledWith(
+      expect.objectContaining({ options: { emailRedirectTo: "https://priority.example.edu/auth/confirm" } }),
+    );
+  });
+
+  it("answers not ok instead of throwing when the resend can't even start", async () => {
+    mockResend.mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(resendConfirmation("student@njit.edu")).resolves.toEqual({ ok: false });
   });
 
   it("resends with the signup type and the confirm-page redirect", async () => {
@@ -545,6 +630,7 @@ describe("readConfirmationResult", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("treats a session saved from the fragment as a confirmed link", async () => {
@@ -588,6 +674,7 @@ describe("checkSession", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("reports the user for a token our API accepts", async () => {

@@ -2,15 +2,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_CONFIRM_ATTEMPTS, resetConfirmLimitForTests } from "@/lib/confirm-password-limit";
 import { POST } from "./route";
 
-const { mockVerifyAccessToken, mockUserFindUnique, mockUserCreate, mockUserDelete, mockVerifyPassword, mockDeleteAuthUser } =
-  vi.hoisted(() => ({
-    mockVerifyAccessToken: vi.fn(),
-    mockUserFindUnique: vi.fn(),
-    mockUserCreate: vi.fn(),
-    mockUserDelete: vi.fn(),
-    mockVerifyPassword: vi.fn(),
-    mockDeleteAuthUser: vi.fn(),
-  }));
+const {
+  mockVerifyAccessToken,
+  mockUserFindUnique,
+  mockUserCreate,
+  mockUserDelete,
+  mockUserDeleteMany,
+  mockVerifyPassword,
+  mockDeleteAuthUser,
+} = vi.hoisted(() => ({
+  mockVerifyAccessToken: vi.fn(),
+  mockUserFindUnique: vi.fn(),
+  mockUserCreate: vi.fn(),
+  mockUserDelete: vi.fn(),
+  mockUserDeleteMany: vi.fn(),
+  mockVerifyPassword: vi.fn(),
+  mockDeleteAuthUser: vi.fn(),
+}));
 
 vi.mock("@/lib/supabase", () => ({
   verifyAccessToken: mockVerifyAccessToken,
@@ -20,7 +28,12 @@ vi.mock("@/lib/supabase", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    user: { findUnique: mockUserFindUnique, create: mockUserCreate, delete: mockUserDelete },
+    user: {
+      findUnique: mockUserFindUnique,
+      create: mockUserCreate,
+      delete: mockUserDelete,
+      deleteMany: mockUserDeleteMany,
+    },
   },
 }));
 
@@ -42,6 +55,7 @@ describe("POST /api/account/delete", () => {
     mockUserFindUnique.mockReset();
     mockUserCreate.mockReset();
     mockUserDelete.mockReset();
+    mockUserDeleteMany.mockReset();
     mockVerifyPassword.mockReset();
     mockDeleteAuthUser.mockReset();
     resetConfirmLimitForTests();
@@ -71,6 +85,42 @@ describe("POST /api/account/delete", () => {
     await expect(res.json()).resolves.toEqual({ error: "Unauthorized" });
     expect(mockUserDelete).not.toHaveBeenCalled();
     expect(mockDeleteAuthUser).not.toHaveBeenCalled();
+  });
+
+  it("refuses a two factor student with a password-only token before any password proof", async () => {
+    // The real gate in src/lib/auth.ts answers with the plain 401: data that
+    // deletes an account must not move on an un-elevated token.
+    mockVerifyAccessToken.mockResolvedValue({
+      authUserId: "auth-user-1",
+      email: "student@example.com",
+      aal: "aal1",
+    });
+    mockUserFindUnique.mockImplementation(async (args: { where: Record<string, unknown> }) =>
+      "authUserId" in args.where
+        ? { id: "authenticated-user", email: "student@example.com", twoFactorEnabled: true }
+        : { authUserId: "auth-user-1" }
+    );
+    const res = await POST(deleteRequest(JSON.stringify({ password: "correct-password" }), "valid-token"));
+    expect(res.status).toBe(401);
+    expect(mockVerifyPassword).not.toHaveBeenCalled();
+    expect(mockUserDelete).not.toHaveBeenCalled();
+    expect(mockDeleteAuthUser).not.toHaveBeenCalled();
+  });
+
+  it("lets a two factor student through once the token is aal2", async () => {
+    mockVerifyAccessToken.mockResolvedValue({
+      authUserId: "auth-user-1",
+      email: "student@example.com",
+      aal: "aal2",
+    });
+    mockUserFindUnique.mockImplementation(async (args: { where: Record<string, unknown> }) =>
+      "authUserId" in args.where
+        ? { id: "authenticated-user", email: "student@example.com", twoFactorEnabled: true }
+        : { authUserId: "auth-user-1" }
+    );
+    const res = await POST(deleteRequest(JSON.stringify({ password: "correct-password" }), "valid-token"));
+    expect(res.status).not.toBe(401);
+    expect(mockDeleteAuthUser).toHaveBeenCalled();
   });
 
   it("returns 400 when the body is not JSON", async () => {
@@ -136,6 +186,32 @@ describe("POST /api/account/delete", () => {
     });
     await POST(deleteRequest(JSON.stringify({ password: "correct-password" }), "valid-token"));
     expect(order).toEqual(["prisma", "supabase"]);
+  });
+
+  it("sweeps any row a concurrent stale token created, after the auth user is deleted", async () => {
+    const order: string[] = [];
+    mockUserDelete.mockImplementation(async () => {
+      order.push("prisma-row-delete");
+    });
+    mockDeleteAuthUser.mockImplementation(async () => {
+      order.push("supabase");
+    });
+    mockUserDeleteMany.mockImplementation(async () => {
+      order.push("sweep");
+    });
+    await POST(deleteRequest(JSON.stringify({ password: "correct-password" }), "valid-token"));
+    expect(order).toEqual(["prisma-row-delete", "supabase", "sweep"]);
+    expect(mockUserDeleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: { authUserId: "auth-user-1" },
+    });
+  });
+
+  it("still answers deleted: true when the sweep fails", async () => {
+    mockUserDeleteMany.mockRejectedValue(new Error("database hiccup"));
+    const res = await POST(deleteRequest(JSON.stringify({ password: "correct-password" }), "valid-token"));
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ deleted: true });
+    expect(mockUserDeleteMany).toHaveBeenCalledTimes(1);
   });
 
   it("returns 500 without deleting anything when the Prisma row cannot be removed", async () => {

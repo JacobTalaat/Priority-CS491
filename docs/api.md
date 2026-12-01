@@ -83,6 +83,15 @@ curl -i http://localhost:3000/api/auth/me \
 }
 ```
 
+`401` — a student who has turned two factor on sent a password-only token (they have not answered the code yet). Every protected route answers this with the plain body above and passes no data; this route is the one that also says what is missing, so the website and the iOS app can show the code screen instead of a dead session:
+
+```json
+{
+  "error": "Two factor code required",
+  "code": "mfa_required"
+}
+```
+
 ### `POST /api/ask`
 
 Answers a question about the student's classes using only the passages Priority retrieves from the student's saved syllabi, Canvas assignments (including their scores), and grade setup class details. For each question, the question and up to 8 retrieved passages from the student's own data are sent to the AI provider. When the AI can support an answer from those passages, each source it cites is built server-side from the matched passage: the source identifies the passage, and the `quote` is an excerpt the AI copied from it, verified to appear in the passage before being returned. A `found: false` response is a best effort: it means the AI could not support an answer from the matched data, not a guarantee that the data lacks it.
@@ -254,6 +263,217 @@ or the row was removed but the Supabase auth account could not be deleted, so th
 ```json
 {
   "error": "Your data was deleted, but your account is still there. Try again."
+}
+```
+
+### `GET /api/account/two-factor/status`
+
+Reports whether the student has two factor sign in on and how many unused recovery codes remain. Two factor is optional: every student who never turned it on is verified with the password alone and is unaffected by the gate this feature adds.
+
+- **Method**: `GET`
+- **Path**: `/api/account/two-factor/status`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i http://localhost:3000/api/account/two-factor/status \
+  -H "Authorization: Bearer supabase-access-token"
+```
+
+**Response**
+
+`200` — current two factor state. `recoveryCodesLeft` counts the codes that have not been used yet, and is `0` whenever two factor is off:
+
+```json
+{
+  "enabled": true,
+  "recoveryCodesLeft": 8
+}
+```
+
+`401` — token missing, invalid, or expired, or a two factor student with a password-only token (see the note under `GET /api/auth/me`):
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+### `POST /api/account/two-factor/enable`
+
+Turns two factor sign in on after the student scanned the QR code and verified a six digit code from their authenticator app. Requires an `aal2` token — the session that verified the factor at Supabase — and confirms a verified TOTP factor exists there before switching the flag on. Answers with the ten recovery codes exactly once in plaintext; only SHA-256 hashes of the normalized codes are stored, and nothing is logged.
+
+- **Method**: `POST`
+- **Path**: `/api/account/two-factor/enable`
+
+**Request**
+
+No body. Send an `Authorization` header with the `aal2` token the browser held after the code check.
+
+```bash
+curl -i -X POST http://localhost:3000/api/account/two-factor/enable \
+  -H "Authorization: Bearer supabase-aal2-access-token"
+```
+
+**Response**
+
+`200` — two factor is on. The ten codes are shown once; each works a single time as a sign-in path when the authenticator app is lost:
+
+```json
+{
+  "recoveryCodes": [
+    "m7vj-m4l2-q5",
+    "3xlw-bhnp-6k",
+    "…9 more…"
+  ]
+}
+```
+
+`401` — no valid session, or the token has not been through the second factor:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`400` — no verified TOTP factor exists at Supabase:
+
+```json
+{
+  "error": "No verified authenticator app was found. Scan the QR code and verify it first."
+}
+```
+
+`409` — two factor is already on:
+
+```json
+{
+  "error": "Two factor sign in is already on."
+}
+```
+
+### `POST /api/account/two-factor/recover`
+
+The one route a student may call with a password-only token: it accepts one of the recovery codes instead of the authenticator code, for when the app is lost. Acceptance turns two factor off for the whole account. The code is normalized (lowercase, spaces and dashes ignored) and claimed atomically under a per-user lock, and the account must still have two factor on at the moment of the claim, so codes left over from an earlier setup can never act. A used code answers `400` forever. On success the TOTP factors are deleted at Supabase, the two factor flag is cleared, and the remaining codes are discarded, so the student continues the log in without the second factor and can set it up again later. Five wrong codes in 15 minutes per account rate-limit the route.
+
+- **Method**: `POST`
+- **Path**: `/api/account/two-factor/recover`
+
+**Request**
+
+JSON body with one recovery code exactly as a student could type it:
+
+- `code` (string) — e.g. `m7vj-m4l2-q5`
+
+```bash
+curl -i -X POST http://localhost:3000/api/account/two-factor/recover \
+  -H "Authorization: Bearer supabase-password-only-access-token" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"m7vj-m4l2-q5"}'
+```
+
+**Response**
+
+`200` — the code was accepted and two factor is now off entirely:
+
+```json
+{
+  "recovered": true
+}
+```
+
+`400` — the code is wrong, already used, from an earlier setup, belongs to another account, was not part of the body, or the body is not valid JSON:
+
+```json
+{
+  "error": "That recovery code is not right."
+}
+```
+
+`401` — no valid token (the Supabase token is still required even here):
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`429` — more than five wrong codes in 15 minutes; the `Retry-After` header carries the seconds remaining:
+
+```json
+{
+  "error": "Too many recovery code attempts. Try again later."
+}
+```
+
+`500` — the factors could not be deleted at Supabase; nothing was consumed, so the same code still works for a retry:
+
+```json
+{
+  "error": "Two factor could not be turned off right now. Try again shortly."
+}
+```
+
+### `POST /api/account/two-factor/disable`
+
+Turns two factor sign in off from Settings. Requires an `aal2` token and a current six digit code: Supabase is asked once more, acting as the student with their own token, whether the code passes, so only the person who can still answer the authenticator turns it off. Only then are the TOTP factors deleted at Supabase through the admin API, the two factor flag cleared, and any remaining recovery codes removed — all of it serialized per account under one lock.
+
+- **Method**: `POST`
+- **Path**: `/api/account/two-factor/disable`
+
+**Request**
+
+Send an `Authorization` header with the `aal2` token the browser already holds (it was issued after the last code check) and one current code in the JSON body:
+
+- `code` (string) — exactly six digits, from the authenticator app
+
+```bash
+curl -i -X POST http://localhost:3000/api/account/two-factor/disable \
+  -H "Authorization: Bearer supabase-aal2-access-token" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"123456"}'
+```
+
+**Response**
+
+`200` — two factor is off:
+
+```json
+{
+  "disabled": true
+}
+```
+
+`400` — the code is missing, not six digits, or wrong (nothing was changed):
+
+```json
+{
+  "error": "That code is not right. Try again."
+}
+```
+
+`401` — no valid session, or the token has not been through the second factor:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
+`500` — the code could not be checked with Supabase, or Supabase refused to delete the factors; nothing was changed:
+
+```json
+{
+  "error": "Could not check the code with the authenticator service. Try again."
+}
+```
+
+```json
+{
+  "error": "Could not turn two factor off. Try again."
 }
 ```
 
@@ -1057,7 +1277,7 @@ curl -i -X POST http://localhost:3000/api/canvas/sync \
 
 ### `POST /api/courses/[courseId]/grade-setup`
 
-Saves and confirms a student's grading setup for one of their current courses. Category weights and the final exam weight must total 100, every assignment in the course must map to exactly one category, and a final exam weight above 0 requires picking which assignment is the final exam (`classDetails.finalExamAssignmentId` set to one of the course's assignment IDs). Repeating the request replaces the saved setup.
+Saves and confirms a student's grading setup for one of their current courses. Category weights and the final exam weight must total 100, every assignment in the course must map to exactly one category, and a final exam weight above 0 requires picking which assignment is the final exam (`classDetails.finalExamAssignmentId` set to one of the course's assignment IDs). Repeating the request replaces the saved setup. The saved setup is recorded as the student's own (`source` `"student"`), which takes ownership back from the Canvas sync: a setup the sync confirmed from the professor's Canvas weights is no longer rewritten or removed by later syncs.
 
 - **Method**: `POST`
 - **Path**: `/api/courses/[courseId]/grade-setup`
@@ -1114,7 +1334,7 @@ curl -i -X POST http://localhost:3000/api/courses/course-id/grade-setup \
 
 ```json
 {
-  "error": "Pick which assignment is the final exam, or set the final exam weight to 0."
+  "error": "Your final isn't a Canvas assignment, so put its weight in a category (for example Final Exam) and set the final exam weight to 0."
 }
 ```
 
@@ -1322,7 +1542,7 @@ curl -i -X DELETE "http://localhost:3000/api/courses/course-id/grades?assignment
 
 ### `GET /api/courses/grade-setups`
 
-Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected.
+Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, and `"student"` means the student confirmed it by hand on the Weights page.
 
 - **Method**: `GET`
 - **Path**: `/api/courses/grade-setups`
@@ -1356,7 +1576,16 @@ curl -i http://localhost:3000/api/courses/grade-setups \
           "assignmentGroup": { "name": "Homework", "groupWeight": 30 }
         }
       ],
-      "gradeSetup": null
+      "gradeSetup": {
+        "categories": [{ "name": "Homework", "weight": 30 }],
+        "assignmentMappings": [{ "assignmentId": "assignment-id", "category": "Homework" }],
+        "finalExamWeight": 0,
+        "cutoffs": { "A": 90 },
+        "classDetails": { "instructor": "Professor Example" },
+        "unsupportedRules": [],
+        "source": "canvas",
+        "confirmedAt": "2026-11-20T12:00:00.000Z"
+      }
     }
   ]
 }
@@ -1569,6 +1798,8 @@ The needed score assumes every other ungraded assignment keeps counting the way 
 
 The `shares` array says how much each assignment is worth toward the final grade, one `{ assignmentId, share, category }` entry per assignment in the same order as the course's assignments. In a weighted course, a share is the assignment's points possible over the total points possible of every assignment mapped to its category (graded or not) times the category's weight, and `category` names the category it was mapped to. In a points course, a share is the assignment's points possible over the course's total points times 100, and `category` is always `null`. `null` means the assignment sits outside the grading math entirely — unmapped in a weighted course, or mapped to a category that carries no weight — while `0` means it is inside the math but carries no points, so it cannot move the grade. Shares depend on no grades, so they come back even when `grade.status` is `insufficient-data` — but when `grade.status` is `unsupported`, every share is `null` (with the mapped `category` kept where the setup knows it): a rule like a drop or a curve reshuffles the slice each assignment would carry, so any figure would be wrong. When a picked final exam's weight lives outside the categories, the route folds that weight into the final's own category before computing shares, so the final carries the slice the syllabus gave it. If the setup holds a weight outside the categories with no final exam picked and mapped, that weight belongs to no assignment, so every share is `null`: any number would be wrong about the final.
 
+The response also carries `letter`: the label of the highest saved cutoff the calculated percentage reaches, so a client can show the grade as a letter without re-implementing the scale. Cutoffs live in `cutoffs` in the saved grade setup, and an exact boundary counts as reached (`80.4` with `B` at `80` is a `B`). `letter` is `null` when `grade.status` is not `calculated` — `insufficient-data` and `unsupported` never carry a letter — when the setup has no cutoffs (in particular a points course with no confirmed setup can grade on total points with no scale to name it), and when the percentage sits below every saved cutoff while no saved cutoff is `0`: a scale without an `F at 0` has no lowest label to fall back on.
+
 - **Method**: `GET`
 - **Path**: `/api/courses/[courseId]/grade`
 
@@ -1595,6 +1826,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   },
   "setupConfirmed": true,
   "engine": "weighted",
+  "letter": "B",
   "grade": { "status": "calculated", "percentage": 80.4 },
   "breakdown": [
     {
@@ -1637,6 +1869,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   },
   "setupConfirmed": false,
   "engine": "points",
+  "letter": null,
   "grade": { "status": "calculated", "percentage": 75 },
   "breakdown": [],
   "finalExam": { "status": "no-final" },
@@ -1659,6 +1892,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   },
   "setupConfirmed": true,
   "engine": "weighted",
+  "letter": null,
   "grade": { "status": "insufficient-data" },
   "breakdown": [
     {
@@ -1688,6 +1922,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   },
   "setupConfirmed": true,
   "engine": "weighted",
+  "letter": "A",
   "grade": { "status": "calculated", "percentage": 102 },
   "breakdown": [
     {
@@ -1729,6 +1964,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   },
   "setupConfirmed": true,
   "engine": "weighted",
+  "letter": null,
   "grade": { "status": "unsupported", "reason": "negative-score" },
   "breakdown": [],
   "finalExam": { "status": "no-final" },
@@ -1751,6 +1987,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   },
   "setupConfirmed": true,
   "engine": "weighted",
+  "letter": "B",
   "grade": { "status": "calculated", "percentage": 80 },
   "breakdown": [
     {
@@ -1943,7 +2180,7 @@ curl -i http://localhost:3000/api/jobs/daily-sync \
 
 ```json
 {
-  "error": "Daily sync is not configured. Set CRON_SECRET to at least 32 characters."
+  "error": "Scheduled jobs are not configured. Set CRON_SECRET to at least 32 characters."
 }
 ```
 
@@ -2001,7 +2238,7 @@ curl -i -X POST http://localhost:3000/api/jobs/daily-sync \
 
 ```json
 {
-  "error": "Daily sync is not configured. Set CRON_SECRET to at least 32 characters."
+  "error": "Scheduled jobs are not configured. Set CRON_SECRET to at least 32 characters."
 }
 ```
 
@@ -2054,17 +2291,17 @@ curl -i http://localhost:3000/api/jobs/daily-sync/runs \
 
 ```json
 {
-  "error": "Daily sync is not configured. Set CRON_SECRET to at least 32 characters."
+  "error": "Scheduled jobs are not configured. Set CRON_SECRET to at least 32 characters."
 }
 ```
 
 ### `GET /api/jobs/nightly`
 
-Runs one tick of the nightly reminders job: the "Tonight" and "Due tomorrow" pushes, each at the student's own chosen reminder time. Like the daily sync, the job is a resumable tick, so a scheduler should call this every 15 minutes; each tick handles the students whose most recent scheduled reminder time has already struck and stops starting new ones once 40 seconds of the tick are spent.
+Runs one tick of the nightly reminders job: the "Tonight" and "Due tomorrow" pushes, each at the student's own chosen reminder time. Like the daily sync, the job is a resumable tick, so a scheduler should call this every 15 minutes; each tick handles the students whose most recent scheduled reminder time has already struck and stops starting new ones once 30 seconds of the tick are spent.
 
 Each reminder is tied to a scheduled occurrence: the instant in America/New_York when wall clock `HH:MM` struck (today's if it is past, otherwise yesterday's), so a 23:45 reminder seen by the 00:05 tick is still delivered, keyed to the previous New York day, with the messages computed as of that evening — "due tomorrow" then means the day after the evening the student asked about. A reminder that falls inside the spring-forward gap (like 02:30) counts as one wall-hour later; a fall-back repeat counts as its first pass. Lateness is measured in real minutes since the occurrence instant: more than 3 hours old (the scheduler was down) the day is claimed but nothing is sent.
 
-A candidate is a student with the `notifyTonight` or `notifyDueTomorrow` preference on who has at least one push subscription or at least one registered device. Before anything is sent the tick claims the night by creating the `NightlyDelivery` row, so delivery is at-most-once even when two ticks overlap — and that one row claims the whole night's bundle, so a crash between the "Tonight" push and the "Due tomorrow" push loses the second message by design. The messages come from the same wording as the today list, ranked by the same engine, with duplicate suppression between the two messages (see the messages under `POST /api/notifications/preferences`), and each push is sent with a 2-hour expiry, so it expires 2 hours after it is sent. A message counts as delivered only when at least one of the student's devices on the chosen channel responded — each message goes to one channel per student, Apple push first with the website as fallback, as described under "Notification delivery: one channel per student"; a claimed student whose sends all failed is flagged in the delivery row and never retried tonight. One failed student never stops the rest, and a claimed student is never retried that night.
+A candidate is a student with the `notifyTonight` or `notifyDueTomorrow` preference on who has at least one push subscription or at least one registered device. Before anything is sent the tick claims the night by creating the `NightlyDelivery` row, so delivery is at-most-once even when two ticks overlap — and that one row claims the whole night's bundle, so a crash between the "Tonight" push and the "Due tomorrow" push loses the second message by design. The messages come from the same wording as the today list, ranked by the same engine, with duplicate suppression between the two messages (see the messages under `GET /api/notifications/preferences`), and each push is sent with a 2-hour expiry, so it expires 2 hours after it is sent. A message counts as delivered only when at least one of the student's devices on the chosen channel responded — each message goes to one channel per student, Apple push first with the website as fallback, as described under "Notification delivery: one channel per student". An attempt that delivered nothing — every send failed, or the student's ranked list could not be loaded — gives the claim back, and later ticks that night retry the whole bundle until the 3-hour late limit closes the night, except when an Apple push failed: it may still have arrived, so that night keeps its claim and is not retried; `failed` counts those students as well as the failed messages. Once anything was delivered, or there was nothing to send, or the occurrence was too late, the night stays claimed and is never re-sent; a partially delivered bundle keeps its claim, so the one undelivered message of the pair is dropped rather than repeated. One failed student never stops the rest, and each tick visits the owed students in a random order, so students whose sends keep failing cannot eat the whole tick budget and starve the others.
 
 This route is protected by the same shared secret as the daily sync. Send `Authorization: Bearer <CRON_SECRET>`. See `.env.example` for scheduling examples.
 
@@ -2082,7 +2319,7 @@ curl -i http://localhost:3000/api/jobs/nightly \
 
 **Response**
 
-`200` — the tick ran. `day` is the New York day of the tick, `due` how many students owed a reminder now (today's or last night's occurrence, whichever struck), `sent` how many messages delivered at least one push this tick, `failed` how many messages were attempted where no subscription delivered, `nothingToSend` claimed students with nothing worth a push, `skippedLate` claimed-but-not-sent students whose occurrence was more than 3 hours old, and `remaining` owed students this tick did not get to (a claim lost to an overlapping tick counts as handled, not as remaining). A delivery row counts against the occurrence's New York day, so the day before midnight-carried reminders is their `NightlyDelivery` day, not this `day`.
+`200` — the tick ran. `day` is the New York day of the tick, `due` how many students owed a reminder now (today's or last night's occurrence, whichever struck), `sent` how many messages delivered at least one push this tick, `failed` how many messages were attempted where no subscription delivered — a student whose ranked list failed to load or timed out adds one here as well — `nothingToSend` claimed students with nothing worth a push, `skippedLate` claimed-but-not-sent students whose occurrence was more than 3 hours old, and `remaining` owed students this tick did not get to (a claim lost to an overlapping tick counts as handled, not as remaining). A delivery row counts against the occurrence's New York day, so the day before midnight-carried reminders is their `NightlyDelivery` day, not this `day`.
 
 ```json
 {
@@ -2116,7 +2353,7 @@ curl -i http://localhost:3000/api/jobs/nightly \
 
 ```json
 {
-  "error": "Daily sync is not configured. Set CRON_SECRET to at least 32 characters."
+  "error": "Scheduled jobs are not configured. Set CRON_SECRET to at least 32 characters."
 }
 ```
 
@@ -2172,7 +2409,7 @@ curl -i -X POST http://localhost:3000/api/jobs/nightly \
 
 ```json
 {
-  "error": "Daily sync is not configured. Set CRON_SECRET to at least 32 characters."
+  "error": "Scheduled jobs are not configured. Set CRON_SECRET to at least 32 characters."
 }
 ```
 
@@ -2264,6 +2501,7 @@ curl -i "http://localhost:3000/api/today?hours=3" \
       "courseId": "course-id",
       "courseName": "Algorithms",
       "title": "Project 1",
+      "htmlUrl": "https://canvas.example.edu/courses/123/assignments/456",
       "dueAt": "2026-10-14T17:00:00.000Z",
       "dueDay": "2026-10-14",
       "overdue": false,
@@ -2280,6 +2518,7 @@ curl -i "http://localhost:3000/api/today?hours=3" \
       "courseId": "course-id",
       "courseName": "Algorithms",
       "title": "Quiz",
+      "htmlUrl": null,
       "dueAt": "2026-10-15T17:00:00.000Z",
       "dueDay": "2026-10-15",
       "overdue": false,
@@ -2298,6 +2537,7 @@ curl -i "http://localhost:3000/api/today?hours=3" \
 Field meanings:
 
 - `rank` — the item's 1-based position in the full ranked list.
+- `htmlUrl` — the Canvas assignment URL, or `null` when the assignment has no Canvas URL.
 - `dueAt` — the real due timestamp, `null` for work without a due date.
 - `dueDay` — the item's due calendar day, `YYYY-MM-DD` in America/New_York, `null` for undated work. Overdue work keeps its real day here even though it ranks within today.
 - `overdue` — true when the due time has passed.
