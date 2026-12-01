@@ -39,6 +39,7 @@ const connected: ImportedCoursesResponse = { connected: true, courses };
 function gradeResponse(overrides: Partial<CourseGradeResponse> = {}): CourseGradeResponse {
   return {
     setupConfirmed: true,
+    setupSource: "student",
     engine: "weighted",
     letter: "A-",
     grade: { status: "calculated", percentage: 91.4 },

@@ -38,6 +38,7 @@ export type CourseDetailsResponse = {
 // GET /api/courses/[courseId]/grade
 export type CourseGradeResponse = {
   setupConfirmed: boolean;
+  setupSource: "student" | "canvas" | "syllabus" | null;
   engine: "weighted" | "points";
   letter: string | null;
   grade: WeightedGradeResult;

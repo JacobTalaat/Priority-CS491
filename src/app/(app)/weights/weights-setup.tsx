@@ -953,6 +953,10 @@ export function WeightsSetup({
                 <p className={styles.description}>
                   Saving makes this your own setup. Canvas changes won&apos;t update it after that.
                 </p>
+              ) : selectedCourse.gradeSetup?.source === "syllabus" ? (
+                <p className={styles.description}>
+                  Saving makes this your own setup. A new syllabus on Canvas won&apos;t update it after that.
+                </p>
               ) : null}
               <div className={styles.actions}>
                 <Button
@@ -1014,6 +1018,7 @@ function ConfirmedSummary({
   const missing = assignmentsMissingFromSetup(course);
   const confirmedOn = new Date(saved.confirmedAt);
   const fromCanvas = saved.source === "canvas";
+  const fromSyllabus = saved.source === "syllabus";
   const cutoffs = Object.entries(saved.cutoffs)
     .sort(([, a], [, b]) => b - a)
     .map(([label, value]) => `${label} ${value}`)
@@ -1028,10 +1033,16 @@ function ConfirmedSummary({
           </h2>
           {fromCanvas ? (
             <span className={styles.sourceTag}>From Canvas, edit anytime</span>
+          ) : fromSyllabus ? (
+            <span className={styles.sourceTag}>From your syllabus, check it</span>
           ) : null}
         </div>
         <p className={styles.description}>
-          {fromCanvas
+          {fromSyllabus
+            ? Number.isNaN(confirmedOn.getTime())
+              ? "Read from the syllabus your professor posted on Canvas. Your grade for this class uses these weights, so check they match."
+              : `Read from your Canvas syllabus ${confirmedDateFormatter.format(confirmedOn)}. Your grade for this class uses these weights, so check they match.`
+            : fromCanvas
             ? Number.isNaN(confirmedOn.getTime())
               ? "Your professor's Canvas weights. Your grade for this class uses them."
               : `Imported from Canvas ${confirmedDateFormatter.format(confirmedOn)}. Your grade for this class uses them.`

@@ -40,6 +40,18 @@ export function gradeSummary(grade: WeightedGradeResult): { headline: string; de
 // One category line in the breakdown, e.g. "81% · 81 of 100 points · 2 graded, 1 to go".
 // A null percentage means no graded points to divide by, but bonus points can
 // still have been earned there.
+// Under a weighted grade: whose weights these are. A syllabus read is asked
+// to be checked, since the AI read it and nobody confirmed it by hand.
+export function weightedNote(source: "student" | "canvas" | "syllabus" | null): string {
+  if (source === "syllabus") {
+    return "Weights read from your Canvas syllabus. Check they match.";
+  }
+  if (source === "canvas") {
+    return "Weighted by your professor's Canvas weights.";
+  }
+  return "Weighted by the grade setup you confirmed.";
+}
+
 export function categoryLine(category: CategoryBreakdown): string {
   if (category.percentage === null) {
     if (category.pointsEarned > 0) {

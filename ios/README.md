@@ -73,7 +73,9 @@ App Transport Security blocks plain http by default. Two ways to point the app a
   student is signed out.
 - Sign out calls `POST {SUPABASE_URL}/auth/v1/logout?scope=local` with the bearer token — only this
   device's session is revoked, so the student stays signed in on the website — and clears local storage
-  no matter what the network says.
+  first, so it works offline. Afterwards, with the old session, it deletes this device's push token via
+  `DELETE /api/devices` and then revokes the session. If the delete fails, the row moves to the next
+  account that registers this phone, because registering a token reassigns it globally.
 
 The session is restored from the Keychain on every launch, so the student stays signed in across app
 restarts. The 60-second expiry window is checked before **every** API request (not just launch), so a
@@ -90,8 +92,11 @@ and expiry, one JSON payload) is a single Keychain generic password item with se
 `com.prioritycapstone.Priority` and accessibility
 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so it survives restarts but never syncs to other
 devices; every `SecItemAdd`/`SecItemDelete`/`SecItemCopyMatching` status is checked in
-`ios/Priority/TokenStore.swift`. The only thing `UserDefaults` holds is a non-secret flag saying a
-sign-out delete failed and must be retried next launch.
+`ios/Priority/TokenStore.swift`. The only things `UserDefaults` holds are two non-secret flags: the
+sign-out delete that failed must be retried next launch, and whether the notification prompt has
+already been shown once this install (so it is never shown twice). The APNs device token is not
+stored anywhere; it lives in memory only and is re-posted to `/api/devices` on every launch, sign-in
+and return to the foreground, so the request is idempotent and repairs a vanished registration row.
 
 Sign-in error messages match the website exactly:
 
