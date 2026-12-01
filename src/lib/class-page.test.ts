@@ -307,7 +307,7 @@ describe("remainingWorkCountLine", () => {
         singleTitle: null,
         missingCategories: ["Final"],
       }),
-    ).toBe("No ungraded assignments are in Canvas yet.");
+    ).toBe("No ungraded assignments are counted yet.");
   });
 
   it("is null when there is nothing solved", () => {
@@ -323,7 +323,7 @@ describe("remainingWorkCountLine", () => {
         singleTitle: "Homework 2",
         missingCategories: ["Final"],
       }),
-    ).toBe("Final isn't in Canvas yet; it's counted at the same average.");
+    ).toBe("Final has no assignments counted yet; it's counted at the same average.");
     expect(
       remainingWorkMissingLine({
         status: "solved",
@@ -332,7 +332,7 @@ describe("remainingWorkCountLine", () => {
         singleTitle: "Homework 2",
         missingCategories: ["Final", "Labs"],
       }),
-    ).toBe("Final and Labs aren't in Canvas yet; they're counted at the same average.");
+    ).toBe("Final and Labs have no assignments counted yet; they're counted at the same average.");
     expect(
       remainingWorkMissingLine({
         status: "solved",
@@ -341,7 +341,7 @@ describe("remainingWorkCountLine", () => {
         singleTitle: null,
         missingCategories: ["Final", "Labs", "Participation"],
       }),
-    ).toBe("Final, Labs and Participation aren't in Canvas yet; they're counted at the same average.");
+    ).toBe("Final, Labs and Participation have no assignments counted yet; they're counted at the same average.");
     expect(remainingWorkMissingLine({ status: "no-remaining" })).toBeNull();
     expect(
       remainingWorkMissingLine({

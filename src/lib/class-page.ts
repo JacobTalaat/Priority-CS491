@@ -233,12 +233,12 @@ export function remainingWorkCountLine(remainingWork: RemainingWorkResult): stri
     return `${remainingWork.singleTitle} is the only ungraded assignment left.`;
   }
   if (remainingWork.count === 0) {
-    return "No ungraded assignments are in Canvas yet.";
+    return "No ungraded assignments are counted yet.";
   }
   return `${remainingWork.count} ungraded assignments left.`;
 }
 
-// Says which categories hold weight no Canvas assignment carries yet, so the
+// Says which categories hold weight no counted assignment carries yet, so the
 // average is read as covering them too.
 export function remainingWorkMissingLine(remainingWork: RemainingWorkResult): string | null {
   if (remainingWork.status !== "solved" || remainingWork.missingCategories.length === 0) {
@@ -246,13 +246,13 @@ export function remainingWorkMissingLine(remainingWork: RemainingWorkResult): st
   }
   const names = remainingWork.missingCategories;
   if (names.length === 1) {
-    return `${names[0]} isn't in Canvas yet; it's counted at the same average.`;
+    return `${names[0]} has no assignments counted yet; it's counted at the same average.`;
   }
   const joined =
     names.length === 2
       ? `${names[0]} and ${names[1]}`
       : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `${joined} aren't in Canvas yet; they're counted at the same average.`;
+  return `${joined} have no assignments counted yet; they're counted at the same average.`;
 }
 
 // The one-line statement of what the answer assumes, kept beside the numbers.
