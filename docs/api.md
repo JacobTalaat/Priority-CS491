@@ -1290,7 +1290,7 @@ curl -i -X POST http://localhost:3000/api/canvas/sync \
 
 ### `POST /api/courses/[courseId]/grade-setup`
 
-Saves and confirms a student's grading setup for one of their current courses. Category weights and the final exam weight must total 100, not counting extra credit categories (`"extraCredit": true`), whose weight is the most they add on top of the 100, so a grade can pass 100%. every assignment in the course must map to exactly one category, and a final exam weight above 0 requires picking which assignment is the final exam (`classDetails.finalExamAssignmentId` set to one of the course's assignment IDs). Repeating the request replaces the saved setup. The saved setup is recorded as the student's own (`source` `"student"`), which takes ownership back from the Canvas sync: a setup the sync confirmed from the professor's Canvas weights is no longer rewritten or removed by later syncs.
+Saves and confirms a student's grading setup for one of their current courses. Category weights and the final exam weight must total 100, not counting extra credit categories (`"extraCredit": true`), whose weight is the most they add on top of the 100, so a grade can pass 100%. Every assignment in the course must map to exactly one category, and a final exam weight above 0 requires picking which assignment is the final exam (`classDetails.finalExamAssignmentId` set to one of the course's assignment IDs). Repeating the request replaces the saved setup. The saved setup is recorded as the student's own (`source` `"student"`), which takes ownership back from the Canvas sync: a setup the sync confirmed from the professor's Canvas weights is no longer rewritten or removed by later syncs.
 
 - **Method**: `POST`
 - **Path**: `/api/courses/[courseId]/grade-setup`
