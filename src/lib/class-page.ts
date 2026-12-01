@@ -15,6 +15,13 @@ const dueFormatter = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
+// A term's end reads as a short campus date without the weekday, e.g. "Dec 18".
+const termEndFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  month: "short",
+  day: "numeric",
+});
+
 const percentFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const pointsFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
@@ -128,6 +135,15 @@ export function dueText(dueAt: string | null, hasDueDate: boolean): string {
   return Number.isNaN(date.getTime()) ? "No due date" : `Due ${dueFormatter.format(date)}`;
 }
 
+// The campus day a class's term ends on, e.g. "Dec 18"; empty without a date.
+export function termEndText(termEndsAt: string | null): string {
+  if (!termEndsAt) {
+    return "";
+  }
+  const date = new Date(termEndsAt);
+  return Number.isNaN(date.getTime()) ? "" : termEndFormatter.format(date);
+}
+
 // "Worth 20% of your grade"; nothing when the assignment sits outside the grading math.
 export function shareText(share: number | null | undefined): string | null {
   if (share === null || share === undefined) {
@@ -177,6 +193,67 @@ export function finalExamOutOfReachNotice(finalExam: FinalExamResult): string | 
   const headline = describeFinalExamResult(a, finalExam.otherWorkPending);
   const reachable = finalExam.results.find((result) => result.status === "needed" || result.status === "secured");
   return reachable ? `${headline} ${describeFinalExamResult(reachable, finalExam.otherWorkPending)}` : headline;
+}
+
+// The one line the finals strip shows for a class, worded by the solver itself
+// so it can never say a number the class page wouldn't. A weighted category
+// with weight but no assignment with points mapped into it stands for grade
+// math that can still move a lot, so the line reports that instead of any
+// figure. Otherwise: the highest letter still needed (A before B before C),
+// else the best secured one, else the lowest letter's out-of-reach sentence,
+// else the unknown one — with a lower secured letter named alongside a needed
+// one, since the needed score is only worth chasing for the letters above it.
+// A refused question shows the solver's own explanation; fixInSetup marks the
+// refusals that picking or counting the final on the grade setup page would
+// fix.
+export type FinalsStripLine = { sentence: string; fixInSetup: boolean };
+
+export function finalsStripLine(finalExam: FinalExamResult, missingCategories: string[] = []): FinalsStripLine {
+  if (finalExam.status !== "solved") {
+    return {
+      sentence: describeFinalExamResult(finalExam),
+      fixInSetup: finalExam.status === "no-final" || finalExam.status === "final-not-counted",
+    };
+  }
+  if (missingCategories.length > 0) {
+    const names =
+      missingCategories.length === 1
+        ? missingCategories[0]
+        : `${missingCategories.slice(0, -1).join(", ")} and ${missingCategories[missingCategories.length - 1]}`;
+    return {
+      sentence: `${names} ${missingCategories.length === 1 ? "has" : "have"} no assignments counted yet, so there's no reliable number for the final.`,
+      fixInSetup: false,
+    };
+  }
+  if (finalExam.results.length === 0) {
+    return { sentence: describeFinalExamResult(finalExam), fixInSetup: false };
+  }
+  const needed = finalExam.results.find((result) => result.status === "needed");
+  if (needed) {
+    // A secured letter below the needed one rides along: its sentence's own
+    // condition is already said once, so the clause stays bare.
+    const securedBelow = finalExam.results
+      .slice(finalExam.results.indexOf(needed) + 1)
+      .find((result) => result.status === "secured");
+    return {
+      sentence:
+        describeFinalExamResult(needed, finalExam.otherWorkPending) +
+        (securedBelow ? ` ${securedBelow.letter} is already secured.` : ""),
+      fixInSetup: false,
+    };
+  }
+  const secured = finalExam.results.find((result) => result.status === "secured");
+  if (secured) {
+    return { sentence: describeFinalExamResult(secured, finalExam.otherWorkPending), fixInSetup: false };
+  }
+  // The lowest letter with the bad news is the last in the A, B, C order.
+  const outOfReach = finalExam.results.filter((result) => result.status === "out-of-reach");
+  if (outOfReach.length > 0) {
+    const lowest = outOfReach[outOfReach.length - 1];
+    return { sentence: describeFinalExamResult(lowest, finalExam.otherWorkPending), fixInSetup: false };
+  }
+  const unknown = finalExam.results[finalExam.results.length - 1];
+  return { sentence: describeFinalExamResult(unknown), fixInSetup: false };
 }
 
 export type RemainingWorkRow = { letter: string; sentence: string; badge: string };

@@ -97,3 +97,22 @@ export function getCourseWhatIf(courseId: string, assignmentId: string, score: n
     token: getToken(),
   });
 }
+
+// GET /api/courses/finals
+// One row per current class whose term ends within the next two New York
+// weeks, in term-end-then-name order. missingCategories names the weighted
+// categories with no assignment with points mapped into them, so any figure
+// can move.
+export type FinalsRow = {
+  courseId: string;
+  name: string;
+  termEndsAt: string;
+  finalExam: FinalExamResult;
+  missingCategories: string[];
+};
+
+export type FinalsResponse = { finals: FinalsRow[] };
+
+export function getCourseFinals() {
+  return apiRequest<FinalsResponse>("/api/courses/finals", { token: getToken() });
+}

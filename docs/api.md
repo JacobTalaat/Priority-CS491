@@ -1553,6 +1553,66 @@ curl -i -X DELETE "http://localhost:3000/api/courses/course-id/grades?assignment
 }
 ```
 
+### `GET /api/courses/finals`
+
+Returns the authenticated student's current courses whose term ends within the next two weeks, one row per class, so a client can show what the student needs on each picked final exam. The window is New York calendar days: a course is included when its `termEndsAt` falls on a New York calendar day from today through 14 days ahead, inclusive, with the window's boundaries at New York midnight, so neither daylight-saving changeover can move a boundary an hour off. A course without a `termEndsAt` is never included. Rows are sorted by term end, then name.
+
+Each row's `finalExam` is answered by the same final-exam solver the grade route uses, on the same normalized grade setup (a picked final's weight folded into its own category), so a figure here is always one the class page would show; the route does no grade math of its own. The `finalExam` shape is the one documented under `GET /api/courses/[courseId]/grade`. A course whose weighted categories include one with weight but no assignment with points mapped into it reports it in `missingCategories` (in setup order), since any figure can move once that category's work is counted.
+
+- **Method**: `GET`
+- **Path**: `/api/courses/finals`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i http://localhost:3000/api/courses/finals \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the courses in the term window with their final-exam answers. This example reads Homework at 80% (worth 40% of the course) with the final worth the other 60%: an A needs 96.67 of the final's 100 points (96.7%), a B exactly 80 (80%):
+
+```json
+{
+  "finals": [
+    {
+      "courseId": "course-id",
+      "name": "Algorithms",
+      "termEndsAt": "2026-12-18T05:00:00.000Z",
+      "finalExam": {
+        "status": "solved",
+        "results": [
+          { "letter": "A", "status": "needed", "score": 96.67, "percent": 96.7 },
+          { "letter": "B", "status": "needed", "score": 80, "percent": 80 }
+        ],
+        "otherWorkPending": false
+      },
+      "missingCategories": []
+    },
+    {
+      "courseId": "course-id-2",
+      "name": "Networks",
+      "termEndsAt": "2026-12-21T05:00:00.000Z",
+      "finalExam": { "status": "no-final" },
+      "missingCategories": ["Final"]
+    }
+  ]
+}
+```
+
+`finalExam.status` is `no-final` when the grade setup picked no valid final assignment, `final-not-gradable` when the picked assignment has no gradable points, `already-graded` when the final already has a real score, `unsupported` when the saved setup carries a rule the engines cannot express, `final-not-counted` when the grade engine would ignore the final's score, or `solved` with the per-letter `results` and `otherWorkPending` as documented under `GET /api/courses/[courseId]/grade`.
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
 ### `GET /api/courses/grade-setups`
 
 Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, `"syllabus"` means the sync confirmed weights it read from the syllabus the professor posted on Canvas, and `"student"` means the student confirmed it by hand on the Weights page.
