@@ -8,6 +8,7 @@ const MICRO_DECIMAL_PATTERN = /^\d+(\.\d{1,6})?$/;
 const MICROS_PER_DOLLAR = BigInt(1000000);
 const MAX_PRICE_MICROS = BigInt(1000) * MICROS_PER_DOLLAR;
 const LOCAL_AI_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const DISCORD_WEBHOOK_HOSTS = new Set(["discord.com", "discordapp.com"]);
 
 export type Env = {
   readonly databaseUrl: string;
@@ -28,6 +29,7 @@ export type Env = {
   readonly vapidPrivateKey: string;
   readonly vapidSubject: string;
   readonly cronSecret: string;
+  readonly syncAlertWebhookUrl: string | null;
   readonly apns: ApnsConfig | null;
 };
 
@@ -257,6 +259,29 @@ export function readEnv(source: EnvSource): Env {
       const value = requireValue("CRON_SECRET", source.CRON_SECRET).trim();
       if (value.length < 32) {
         throw new Error("CRON_SECRET must be at least 32 characters");
+      }
+      return value;
+    },
+    get syncAlertWebhookUrl(): string | null {
+      const raw = source.SYNC_ALERT_WEBHOOK_URL;
+      if (raw === undefined || raw.trim() === "") {
+        return null;
+      }
+      const value = raw.trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(value);
+      } catch {
+        throw new Error("SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL with a path starting /api/webhooks/");
+      }
+      if (
+        parsed.protocol !== "https:" ||
+        !DISCORD_WEBHOOK_HOSTS.has(parsed.hostname) ||
+        !parsed.pathname.startsWith("/api/webhooks/")
+      ) {
+        throw new Error(
+          "SYNC_ALERT_WEBHOOK_URL must be an https Discord webhook URL (host discord.com or discordapp.com) with a path starting /api/webhooks/"
+        );
       }
       return value;
     },
