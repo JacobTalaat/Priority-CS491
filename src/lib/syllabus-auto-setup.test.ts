@@ -83,6 +83,62 @@ describe("buildSyllabusSetup", () => {
     ]);
   });
 
+  it("reads titles with no space before the number, and common short forms", () => {
+    const built = buildSyllabusSetup(
+      input({
+        assignments: [
+          { id: "a1", title: "Homework4", pointsPossible: 50, groupName: "Assignments" },
+          { id: "a2", title: "Quiz5", pointsPossible: 20, groupName: "Assignments" },
+          { id: "a3", title: "Midterm Exam2", pointsPossible: 100, groupName: "Assignments" },
+          { id: "a4", title: "HW2 - solution check", pointsPossible: 5, groupName: "Assignments" },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Homework" },
+      { assignmentId: "a2", category: "Quizzes" },
+      { assignmentId: "a3", category: "Exams" },
+      { assignmentId: "a4", category: "Homework" },
+    ]);
+  });
+
+  it("fits a title to a longer category name it partly shares", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Homework Assignments", weight: 40 },
+            { name: "Exams", weight: 60 },
+          ],
+        }),
+        assignments: [
+          { id: "a1", title: "Homework4", pointsPossible: 50, groupName: null },
+          { id: "a2", title: "Exam 1", pointsPossible: 100, groupName: null },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Homework Assignments" },
+      { assignmentId: "a2", category: "Exams" },
+    ]);
+  });
+
+  it("still gives up when a partial fit is a tie", () => {
+    expect(
+      buildSyllabusSetup(
+        input({
+          suggestions: suggestions({
+            categories: [
+              { name: "Group Project", weight: 50 },
+              { name: "Individual Project", weight: 50 },
+            ],
+          }),
+          assignments: [{ id: "a1", title: "Project 2", pointsPossible: 10, groupName: null }],
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("gives up when an assignment worth points fits no category", () => {
     expect(
       buildSyllabusSetup(

@@ -113,9 +113,36 @@ async function syncFromCalendarFeed(
 
 export type SyncOptions = {
   // How many syllabi this sync may read with the AI. The daily job reads none
-  // so it stays inside its time budget; a sync the student starts reads a few.
+  // so it stays inside its time budget; a sync the student starts reads every
+  // class's (only new or changed syllabi are read).
   syllabusReads?: number;
 };
+
+// Syllabus reads run side by side, a few at a time, so reading every class
+// takes about as long as the slowest few reads rather than all of them in a row.
+const SYLLABUS_CONCURRENCY = 4;
+
+async function applySyllabusSetups(
+  credentials: { baseUrl: string; token: string },
+  courses: { id: string; canvasId: string }[],
+  userId: string,
+  budget: { readsLeft: number },
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < courses.length && budget.readsLeft > 0) {
+      const course = courses[next];
+      next += 1;
+      // A syllabus that can't be found or read must never fail the sync.
+      try {
+        await applySyllabusSetup(credentials, course, userId, budget);
+      } catch {
+        console.error("syllabus-setup: failed for one course");
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SYLLABUS_CONCURRENCY, courses.length) }, worker));
+}
 
 export async function syncUser(userId: string, options: SyncOptions = {}): Promise<SyncResult> {
   const user = await prisma.user.findUnique({
@@ -156,14 +183,11 @@ export async function syncUser(userId: string, options: SyncOptions = {}): Promi
       const importedGrades = await importGrades(credentials, course);
       grades += importedGrades.imported;
       await applyCanvasSetup(course.id);
-      if (syllabusBudget.readsLeft > 0) {
-        // A syllabus that can't be found or read must never fail the sync.
-        try {
-          await applySyllabusSetup(credentials, course, userId, syllabusBudget);
-        } catch {
-          console.error("syllabus-setup: failed for one course");
-        }
-      }
+    }
+    // After every course's groups and assignments are in, so each syllabus is
+    // matched against complete Canvas data.
+    if (syllabusBudget.readsLeft > 0) {
+      await applySyllabusSetups(credentials, courses, userId, syllabusBudget);
     }
     const lastSyncedAt = new Date();
     await prisma.user.update({ where: { id: userId }, data: { lastSyncedAt } });

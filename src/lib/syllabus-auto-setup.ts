@@ -19,12 +19,18 @@ function stem(word: string): string {
     .replace(/s$/, "");
 }
 
+// Short forms professors use in assignment titles.
+const ALIASES: Record<string, string> = { hw: "homework", hwk: "homework", proj: "project", assn: "assignment" };
+
+// "Quiz5" and "HW2" are a word and a number, the same as "Quiz 5".
 function words(text: string): string[] {
   return text
     .toLowerCase()
+    .replace(/([a-z])(\d)/g, "$1 $2")
+    .replace(/(\d)([a-z])/g, "$1 $2")
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length > 0)
-    .map(stem);
+    .map((word) => stem(ALIASES[word] ?? word));
 }
 
 function nameKey(text: string): string {
@@ -52,7 +58,13 @@ function categoryFor(
     (category) => category.words.length > 0 && category.words.every((word) => titleWords.has(word)),
   );
   if (fits.length === 0) {
-    return null;
+    // A longer category name ("Homework Assignments") still fits a title
+    // that shares only some of its words ("Homework4"), when exactly one
+    // category shares the most.
+    const shared = categories.map((category) => category.words.filter((word) => titleWords.has(word)).length);
+    const top = Math.max(0, ...shared);
+    const leaders = categories.filter((_, index) => shared[index] === top);
+    return top > 0 && leaders.length === 1 ? leaders[0].name : null;
   }
   const most = Math.max(...fits.map((category) => category.words.length));
   const best = fits.filter((category) => category.words.length === most);

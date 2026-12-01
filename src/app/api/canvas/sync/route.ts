@@ -7,6 +7,9 @@ import { acquireSyncLock, releaseSyncLock, syncUser } from "@/lib/import/sync";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
+// Reading every class's syllabus can take a minute or more on a first sync;
+// the sync lock goes stale after 5 minutes, so this stays well inside it.
+export const maxDuration = 180;
 
 export async function POST(request: Request) {
   const user = await getUserFromRequest(request);
@@ -23,8 +26,8 @@ export async function POST(request: Request) {
   let syncResult: Awaited<ReturnType<typeof syncUser>> | null = null;
   let syncError: unknown = null;
   try {
-    // The student is waiting, so only a couple of syllabi are read per sync.
-    syncResult = await syncUser(user.id, { syllabusReads: 2 });
+    // Every class's syllabus is read; ones already read and unchanged cost nothing.
+    syncResult = await syncUser(user.id, { syllabusReads: Number.POSITIVE_INFINITY });
   } catch (error) {
     syncError = error;
   } finally {
