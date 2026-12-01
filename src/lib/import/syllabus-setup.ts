@@ -28,6 +28,15 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
+// Bumped whenever the rules for turning a read into a setup change, so a
+// syllabus read under older rules is read once more instead of keeping the
+// old result until the professor replaces it. Saved as part of the fingerprint.
+export const SYLLABUS_RULES_VERSION = 2;
+
+function versioned(fingerprint: string): string {
+  return `${fingerprint}#rules${SYLLABUS_RULES_VERSION}`;
+}
+
 type CourseRow = {
   assignments: { id: string; title: string; pointsPossible: number; assignmentGroup: { name: string } | null }[];
   gradeSetup: { source: string; categories: unknown; assignmentMappings: unknown } | null;
@@ -103,7 +112,7 @@ export async function applySyllabusSetup(
   if (!found) {
     return "not-found";
   }
-  if (found.fingerprint !== null && row.syllabus?.fingerprint === found.fingerprint) {
+  if (found.fingerprint !== null && row.syllabus?.fingerprint === versioned(found.fingerprint)) {
     await placeNewAssignments(course.id, row);
     return "unchanged";
   }
@@ -122,7 +131,9 @@ export async function applySyllabusSetup(
     }
     // A file with no version to compare (one on Google Drive) is compared by
     // its contents, so an unchanged one isn't sent to the AI again.
-    fingerprint = found.fingerprint ?? `content:${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}`;
+    fingerprint = versioned(
+      found.fingerprint ?? `content:${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}`,
+    );
     if (row.syllabus?.fingerprint === fingerprint) {
       await placeNewAssignments(course.id, row);
       return "unchanged";
@@ -137,7 +148,7 @@ export async function applySyllabusSetup(
   } else {
     text = found.text;
     sizeBytes = Buffer.byteLength(text);
-    fingerprint = found.fingerprint;
+    fingerprint = versioned(found.fingerprint);
   }
 
   budget.readsLeft -= 1;
