@@ -13,7 +13,12 @@ struct TodayView: View {
     init(auth: AuthModel, router: AppRouter, model: TodayModel? = nil) {
         self.auth = auth
         self.router = router
-        _model = StateObject(wrappedValue: model ?? TodayModel(api: LiveTodayAPI(auth: auth)))
+        _model = StateObject(wrappedValue: model ?? TodayModel(
+            api: LiveTodayAPI(auth: auth),
+            snapshots: auth.snapshots,
+            epoch: { auth.snapshotEpoch },
+            isSignedIn: { auth.state == .signedIn }
+        ))
     }
 
     var body: some View {

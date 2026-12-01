@@ -162,6 +162,96 @@ describe("tonightMessage", () => {
   });
 });
 
+describe("tonightMessage boundary clause", () => {
+  const tomorrow = work({
+    assignmentId: "hw-boundary",
+    title: "Quiz 4",
+    dueAt: new Date("2026-10-15T15:00:00-04:00"),
+    share: 12,
+    hours: 1,
+  });
+
+  it("mentions the letter boundary with the same wording as the ranked list", () => {
+    const [item] = ranked([tomorrow]);
+    const flagged = { ...item, boundary: { letter: "A-", cutoff: 90, direction: "at-risk" as const, distance: 2 } };
+
+    expect(tonightMessage([flagged], NOW)?.body).toBe(
+      "Start with Quiz 4 (CS 341) — due tomorrow, 12 percent of your grade, could drop you below an A-.",
+    );
+  });
+
+  it("uses the lift wording for a within-reach boundary", () => {
+    const [item] = ranked([tomorrow]);
+    const flagged = { ...item, boundary: { letter: "B+", cutoff: 87, direction: "within-reach" as const, distance: 1 } };
+
+    expect(tonightMessage([flagged], NOW)?.body).toBe(
+      "Start with Quiz 4 (CS 341) — due tomorrow, 12 percent of your grade, could lift you to a B+.",
+    );
+  });
+
+  it("keeps the body byte-for-byte today's when the item carries no boundary", () => {
+    expect(tonightMessage(ranked([tomorrow]), NOW)?.body).toBe(
+      "Start with Quiz 4 (CS 341) — due tomorrow, 12 percent of your grade.",
+    );
+  });
+
+  it("drops the clause when it would squeeze the title harder than today's body", () => {
+    const title = "Quiz 4 covers recurrence relations, the master theorem, amortized analysis, and two proofs";
+    const long = work({ assignmentId: "hw-long", title, dueAt: new Date("2026-10-15T15:00:00-04:00"), share: 12, hours: 1 });
+    const [item] = ranked([long]);
+    const flagged = { ...item, boundary: { letter: "A-", cutoff: 90, direction: "at-risk" as const, distance: 2 } };
+
+    // Today the whole title fits (152 characters), but the clause would push
+    // the body past the cap and force the title to shrink, so the clause goes.
+    expect(tonightMessage(ranked([long]), NOW)?.body).toBe(
+      `Start with ${title} (CS 341) — due tomorrow, 12 percent of your grade.`,
+    );
+    expect(tonightMessage([flagged], NOW)?.body).toBe(
+      `Start with ${title} (CS 341) — due tomorrow, 12 percent of your grade.`,
+    );
+  });
+
+  it("drops the clause instead of letting bounded() cut it mid-sentence", () => {
+    const item = work({
+      assignmentId: "hw-capped",
+      title: "X",
+      courseName: "C".repeat(40),
+      dueAt: new Date("2026-10-15T15:00:00-04:00"),
+      share: 12,
+      hours: 1,
+    });
+    const [rankedItem] = ranked([item]);
+    const flagged = { ...rankedItem, boundary: { letter: "A".repeat(70), cutoff: 90, direction: "at-risk" as const, distance: 2 } };
+    const oldBody = "Start with X (CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC) — due tomorrow, 12 percent of your grade.";
+
+    // fitNames cannot shorten the one-character title any further, so a
+    // clause-bearing fit would overflow and bounded() would amputate the
+    // clause; today's body is kept instead, exactly as with no boundary.
+    expect(tonightMessage([flagged], NOW)?.body).toBe(oldBody);
+    expect(tonightMessage(ranked([item]), NOW)?.body).toBe(oldBody);
+  });
+
+  it("keeps the clause at the exact edge and drops it one code point later", () => {
+    const item = work({
+      assignmentId: "hw-edge",
+      title: "Quiz",
+      dueAt: new Date("2026-10-15T15:00:00-04:00"),
+      share: 12,
+      hours: 1,
+    });
+    const [rankedItem] = ranked([item]);
+    const keeps = { ...rankedItem, boundary: { letter: "A".repeat(67), cutoff: 90, direction: "at-risk" as const, distance: 2 } };
+    const drops = { ...rankedItem, boundary: { letter: "A".repeat(68), cutoff: 90, direction: "at-risk" as const, distance: 2 } };
+
+    expect(tonightMessage([keeps], NOW)?.body).toBe(
+      `Start with Quiz (CS 341) — due tomorrow, 12 percent of your grade, could drop you below an ${"A".repeat(67)}.`,
+    );
+    expect(tonightMessage([drops], NOW)?.body).toBe(
+      "Start with Quiz (CS 341) — due tomorrow, 12 percent of your grade.",
+    );
+  });
+});
+
 describe("dueTomorrowMessage", () => {
   it("names one item with its course", () => {
     const tomorrow = work({
@@ -325,6 +415,156 @@ describe("gradePostedMessage", () => {
     expect(message.body.startsWith("Grade posted: Extra credit reflection")).toBe(true);
     expect(message.body.endsWith("… (CS 341) — 18/20.")).toBe(true);
     expect(message.body.length).toBeLessThan(160);
+  });
+});
+
+describe("gradePostedMessage letter clause", () => {
+  it("says the letter the grade leaves the course at", () => {
+    expect(
+      gradePostedMessage({
+        courseId: "course-1",
+        assignmentTitle: "Quiz 3",
+        courseName: "Algorithms",
+        score: 18,
+        pointsPossible: 20,
+        letter: "B+",
+      }).body,
+    ).toBe("Grade posted: Quiz 3 (Algorithms) — 18/20. Your letter is now a B+.");
+  });
+
+  it("speaks A letters with an", () => {
+    expect(
+      gradePostedMessage({
+        courseId: "course-1",
+        assignmentTitle: "Quiz 3",
+        courseName: "Algorithms",
+        score: 18,
+        pointsPossible: 20,
+        letter: "A-",
+      }).body,
+    ).toBe("Grade posted: Quiz 3 (Algorithms) — 18/20. Your letter is now an A-.");
+  });
+
+  it("keeps the body byte-for-byte today's without a letter", () => {
+    for (const letter of [null, undefined, ""]) {
+      expect(
+        gradePostedMessage({
+          courseId: "course-1",
+          assignmentTitle: "Quiz 3",
+          courseName: "Algorithms",
+          score: 18,
+          pointsPossible: 20,
+          letter,
+        }).body,
+      ).toBe("Grade posted: Quiz 3 (Algorithms) — 18/20.");
+    }
+  });
+
+  it("never says what the letter was before", () => {
+    expect(
+      gradePostedMessage({
+        courseId: "course-1",
+        assignmentTitle: "Quiz 3",
+        courseName: "Algorithms",
+        score: 18,
+        pointsPossible: 20,
+        letter: "B+",
+      }).body,
+    ).not.toMatch(/was|used to|before/);
+  });
+
+  it("drops the clause instead of shrinking the title to fit it", () => {
+    const title = "Quiz 3 covers recurrence relations, the master theorem, amortized analysis, and two longer inductive proofs";
+
+    // Today the whole title fits (139 characters), but the clause would push
+    // the body past the cap and force the title to shrink, so the clause goes.
+    expect(
+      gradePostedMessage({
+        courseId: "course-1",
+        assignmentTitle: title,
+        courseName: "CS 341",
+        score: 18,
+        pointsPossible: 20,
+        letter: "B+",
+      }).body,
+    ).toBe(`Grade posted: ${title} (CS 341) — 18/20.`);
+  });
+
+  it("truncates an overflowing title and still drops the clause", () => {
+    expect(
+      gradePostedMessage({
+        courseId: "course-1",
+        assignmentTitle: "X".repeat(200),
+        courseName: "CS 341",
+        score: 18,
+        pointsPossible: 20,
+        letter: "B+",
+      }).body,
+    ).toBe(`Grade posted: ${"X".repeat(126)}… (CS 341) — 18/20.`);
+  });
+
+  it("keeps the clause at the exact edge and drops it one code point later", () => {
+    // The base body is 42 code points and the clause adds 23 plus the letter
+    // and its period, so a letter of 93 fits and one of 94 does not.
+    const keeps = gradePostedMessage({
+      courseId: "course-1",
+      assignmentTitle: "Quiz 3",
+      courseName: "Algorithms",
+      score: 18,
+      pointsPossible: 20,
+      letter: "A".repeat(93),
+    });
+    const drops = gradePostedMessage({
+      courseId: "course-1",
+      assignmentTitle: "Quiz 3",
+      courseName: "Algorithms",
+      score: 18,
+      pointsPossible: 20,
+      letter: "A".repeat(94),
+    });
+
+    expect(keeps.body).toBe(
+      `Grade posted: Quiz 3 (Algorithms) — 18/20. Your letter is now an ${"A".repeat(93)}.`,
+    );
+    expect(drops.body).toBe("Grade posted: Quiz 3 (Algorithms) — 18/20.");
+  });
+
+  it("still names the letter alongside a score the body cannot print", () => {
+    expect(
+      gradePostedMessage({
+        courseId: "course-1",
+        assignmentTitle: "Quiz 3",
+        courseName: "Algorithms",
+        score: Number.NaN,
+        pointsPossible: 20,
+        letter: "B+",
+      }).body,
+    ).toBe("Grade posted: Quiz 3 (Algorithms). Your letter is now a B+.");
+  });
+
+  it("messagesFor passes the letter through to the grade message", () => {
+    const tomorrow = work({
+      assignmentId: "hw-1",
+      title: "Problem Set 4",
+      dueAt: new Date("2026-10-15T10:00:00-04:00"),
+      share: 15,
+    });
+    const messages = messagesFor(defaultPreferences, {
+      ranked: ranked([tomorrow]),
+      now: NOW,
+      gradePosted: {
+        courseId: "course-1",
+        assignmentTitle: "Quiz 3",
+        courseName: "Algorithms",
+        score: 18,
+        pointsPossible: 20,
+        letter: "B+",
+      },
+    });
+
+    expect(messages[messages.length - 1].body).toBe(
+      "Grade posted: Quiz 3 (Algorithms) — 18/20. Your letter is now a B+.",
+    );
   });
 });
 

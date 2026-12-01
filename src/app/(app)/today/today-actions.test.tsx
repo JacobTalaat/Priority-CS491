@@ -3,11 +3,24 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGetToday, mockMarkDone, mockSkipItem, mockUndoItem } = vi.hoisted(() => ({
+const {
+  mockGetToday,
+  mockMarkDone,
+  mockSkipItem,
+  mockUndoItem,
+  mockGetCanvasStatus,
+  mockGetCalendarFeedStatus,
+  mockGetLastSynced,
+  mockGetGradeSetupCourses,
+} = vi.hoisted(() => ({
   mockGetToday: vi.fn(),
   mockMarkDone: vi.fn(),
   mockSkipItem: vi.fn(),
   mockUndoItem: vi.fn(),
+  mockGetCanvasStatus: vi.fn(),
+  mockGetCalendarFeedStatus: vi.fn(),
+  mockGetLastSynced: vi.fn(),
+  mockGetGradeSetupCourses: vi.fn(),
 }));
 
 vi.mock("@/lib/today-client", () => ({
@@ -15,6 +28,18 @@ vi.mock("@/lib/today-client", () => ({
   markDone: mockMarkDone,
   skipItem: mockSkipItem,
   undoItem: mockUndoItem,
+}));
+
+vi.mock("@/lib/canvas-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/canvas-client")>()),
+  getCanvasStatus: mockGetCanvasStatus,
+  getCalendarFeedStatus: mockGetCalendarFeedStatus,
+  getLastSynced: mockGetLastSynced,
+}));
+
+vi.mock("@/lib/grade-setup-client", () => ({
+  getGradeSetupCourses: mockGetGradeSetupCourses,
+  saveGradeSetup: vi.fn(),
 }));
 
 import type { TodayItem } from "@/lib/today-client";
@@ -140,6 +165,24 @@ beforeEach(async () => {
   mockMarkDone.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", status: "done" } });
   mockSkipItem.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", status: "skipped" } });
   mockUndoItem.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", undone: true } });
+  // A token-connected, synced account with a current class, so an empty plan
+  // may claim all caught up.
+  mockGetCanvasStatus.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { connected: true, baseUrl: "https://canvas.example.edu", checkedAt: "2026-10-29T16:00:00.000Z" },
+  });
+  mockGetCalendarFeedStatus.mockReset().mockResolvedValue({ ok: true, status: 200, data: { configured: false } });
+  mockGetLastSynced.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { lastSyncedAt: "2026-10-29T19:00:00.000Z" },
+  });
+  mockGetGradeSetupCourses.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { courses: [{ id: "c1", name: "Algorithms", courseCode: "CS 101", term: "Fall 2026" }] },
+  });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -1074,5 +1117,41 @@ describe("skipping an item on Today", () => {
     expect(container.textContent).toContain("no open items");
     expect(container.textContent).not.toContain("all set for tonight");
     expect(container.textContent).not.toContain("off tonight");
+  });
+
+  it("does not refetch the caught-up facts when a quiet reload stays empty", async () => {
+    // The last item is done: the caught-up panel mounts and reads its facts
+    // once. An undo that fails reconciles quietly and stays empty, so the
+    // panel is never unmounted and must not read the facts again.
+    mockGetToday
+      .mockReset()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [item("a2", "Lab 3", 2)], hoursFilter: null },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { generatedAt: GENERATED_AT, items: [], hoursFilter: null },
+      });
+    mockUndoItem.mockResolvedValue({ ok: false, status: 500, error: "Something went wrong (500). Try again." });
+    await remount();
+    await click(button("Mark Lab 3 done"));
+    expect(container.textContent).toContain("all caught up");
+    expect(mockGetCanvasStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetCalendarFeedStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetLastSynced).toHaveBeenCalledTimes(1);
+    expect(mockGetGradeSetupCourses).toHaveBeenCalledTimes(1);
+
+    await click(button("Undo"));
+    // The quiet reload landed empty: the panel is still up with its facts, and
+    // no new fact requests ran.
+    expect(container.textContent).toContain("all caught up");
+    expect(mockGetCanvasStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetCalendarFeedStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetLastSynced).toHaveBeenCalledTimes(1);
+    expect(mockGetGradeSetupCourses).toHaveBeenCalledTimes(1);
+    expect(mockGetToday).toHaveBeenCalledTimes(3);
   });
 });

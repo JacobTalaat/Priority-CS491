@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { Button, ButtonLink, List, ListRow, Notice, PageHeader } from "@/components/ui";
-import { getCourseDetails, getCourseGrade } from "@/lib/course-client";
-import type { CourseDetailsResponse, CourseGradeResponse } from "@/lib/course-client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button, ButtonLink, Input, List, ListRow, Notice, PageHeader } from "@/components/ui";
+import { getCourseDetails, getCourseGrade, getCourseWhatIf } from "@/lib/course-client";
+import type { CourseDetailsResponse, CourseGradeResponse, CourseWhatIfResponse } from "@/lib/course-client";
 import {
   categoryLine,
   dueText,
@@ -16,8 +16,14 @@ import {
   shareText,
   progressSummary,
   weightedNote,
+  remainingWorkCountLine,
+  remainingWorkMissingLine,
+  remainingWorkOutOfReachNotice,
+  remainingWorkRows,
+  REMAINING_WORK_ASSUMPTIONS,
 } from "@/lib/class-page";
 import { describeFinalExamResult } from "@/lib/final-exam-solver";
+import { describeRemainingWorkResult } from "@/lib/remaining-work-solver";
 import { useShowGrades } from "@/lib/grades-visibility";
 import styles from "./class-page.module.css";
 
@@ -140,6 +146,35 @@ export function ClassPageView({ details, grade }: { details: CourseDetailsRespon
                 Final exam
               </h2>
               <FinalExamTool finalExam={grade.data.finalExam} setupHref={setupHref} showGrades={showGrades} />
+            </section>
+          ) : null}
+
+          {grade.ok ? (
+            <section className={styles.section} aria-labelledby="class-remaining">
+              <h2 id="class-remaining" className={styles.sectionTitle}>
+                Remaining work
+              </h2>
+              <RemainingWorkTool
+                remainingWork={grade.data.remainingWork}
+                assignments={details.assignments}
+                setupHref={setupHref}
+                showGrades={showGrades}
+              />
+            </section>
+          ) : null}
+
+          {grade.ok ? (
+            <section className={styles.section} aria-labelledby="class-what-if">
+              <h2 id="class-what-if" className={styles.sectionTitle}>
+                What if
+              </h2>
+              <WhatIfTool
+                courseId={course.id}
+                assignments={details.assignments}
+                grade={grade.data}
+                setupHref={setupHref}
+                showGrades={showGrades}
+              />
             </section>
           ) : null}
 
@@ -325,6 +360,256 @@ function FinalExamTool({
           Other work in this class isn’t graded yet, so these numbers can move as those grades come in.
         </p>
       ) : null}
+    </>
+  );
+}
+
+function RemainingWorkTool({
+  remainingWork,
+  assignments,
+  setupHref,
+  showGrades,
+}: {
+  remainingWork: CourseGradeResponse["remainingWork"];
+  assignments: CourseDetailsResponse["assignments"];
+  setupHref: string;
+  showGrades: boolean;
+}) {
+  // The needed averages are grade figures, so the whole tool goes quiet while
+  // grades are hidden, the same as the final exam tool.
+  if (!showGrades) {
+    return <p className={styles.muted}>Grade hidden</p>;
+  }
+  if (remainingWork.status !== "solved" || remainingWork.results.length === 0) {
+    // Nothing has been imported yet, so there is genuinely nothing to solve.
+    if (assignments.length === 0) {
+      return <p className={styles.muted}>No assignments imported for this class yet.</p>;
+    }
+    // Adding letter cutoffs, or counting the final's weight in a category,
+    // happens on the grade setup page.
+    const fixable =
+      remainingWork.status === "no-cutoffs" ||
+      (remainingWork.status === "unsupported" && remainingWork.reason === "unassigned-weight");
+    return (
+      <p className={styles.muted}>
+        {describeRemainingWorkResult(remainingWork)}{" "}
+        {fixable ? (
+          <Link className={styles.inlineLink} href={setupHref}>
+            Open the grade setup
+          </Link>
+        ) : null}
+      </p>
+    );
+  }
+  const outOfReach = remainingWorkOutOfReachNotice(remainingWork);
+  const countLine = remainingWorkCountLine(remainingWork);
+  const missingLine = remainingWorkMissingLine(remainingWork);
+  return (
+    <>
+      {outOfReach ? <Notice tone="warning">{outOfReach}</Notice> : null}
+      <List label="Average you need on the rest">
+        {remainingWorkRows(remainingWork).map((row) => (
+          <ListRow key={row.letter} title={row.letter} meta={row.sentence} trailing={row.badge} />
+        ))}
+      </List>
+      {countLine ? <p className={styles.muted}>{countLine}</p> : null}
+      {missingLine ? <p className={styles.muted}>{missingLine}</p> : null}
+      <p className={styles.muted}>{REMAINING_WORK_ASSUMPTIONS}</p>
+    </>
+  );
+}
+
+type WhatIfAnswer = { assignmentId: string; score: number; data: CourseWhatIfResponse };
+
+function WhatIfTool({
+  courseId,
+  assignments,
+  grade,
+  setupHref,
+  showGrades,
+}: {
+  courseId: string;
+  assignments: CourseDetailsResponse["assignments"];
+  grade: CourseGradeResponse;
+  setupHref: string;
+  showGrades: boolean;
+}) {
+  // An assignment can stand in for a what-if when the grade math counts it
+  // (a share above 0; null means it sits outside the math entirely, and when
+  // the grade is refused every share is null) and no real score is on it yet.
+  const shareById = new Map(grade.shares.map((share) => [share.assignmentId, share.share]));
+  const counted = (assignment: CourseDetailsResponse["assignments"][number]) => {
+    const share = shareById.get(assignment.id);
+    return share !== null && share !== undefined && share > 0;
+  };
+  const scored = (assignment: CourseDetailsResponse["assignments"][number]) =>
+    typeof assignment.grade?.score === "number" && Number.isFinite(assignment.grade.score);
+  const eligible = assignments.filter((assignment) => counted(assignment) && !scored(assignment));
+
+  // The first eligible assignment is picked to start, so the tool is one
+  // score away from an answer.
+  const [assignmentId, setAssignmentId] = useState(() => eligible[0]?.id ?? "");
+  const [scoreText, setScoreText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [answer, setAnswer] = useState<WhatIfAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // One request counter for the whole tool, the way today-list tracks its
+  // reloads: a response stands only while no newer request started.
+  const requestId = useRef(0);
+  useEffect(() => {
+    // An unmounted tool never takes a late response.
+    return () => {
+      requestId.current += 1;
+    };
+  }, []);
+
+  // Changing what is asked for invalidates the in-flight request at once: its
+  // answer, error and loading flag all drop, and the button is usable again
+  // immediately. Going back to the old inputs does not bring the answer back.
+  function invalidate() {
+    requestId.current += 1;
+    setAnswer(null);
+    setError(null);
+    setSubmitting(false);
+  }
+
+  // The hypothetical grades are grade figures, so the whole tool goes quiet
+  // while grades are hidden, the same as the final exam tool.
+  if (!showGrades) {
+    return <p className={styles.muted}>Grade hidden</p>;
+  }
+
+  // The grade engine itself refuses this class — a rule no engine can apply,
+  // in a weighted or a points course alike — so a what-if would be refused the
+  // same way. Say that, with the wording the grade already uses.
+  if (grade.grade.status === "unsupported") {
+    return <p className={styles.muted}>{gradeSummary(grade.grade).detail}</p>;
+  }
+  if (assignments.length === 0) {
+    return <p className={styles.muted}>No assignments imported for this class yet.</p>;
+  }
+  // Only state what is known: when something counts and all of it is graded,
+  // there is genuinely nothing left to try; anything else — nothing mapped,
+  // null shares, an unpicked final's weight — may change on the setup page.
+  const countedAssignments = assignments.filter(counted);
+  if (countedAssignments.length > 0 && countedAssignments.every(scored)) {
+    return (
+      <p className={styles.muted}>
+        Every assignment that counts toward your grade already has a grade, so there is nothing to try.
+      </p>
+    );
+  }
+  if (eligible.length === 0) {
+    return (
+      <p className={styles.muted}>
+        No ungraded assignment counts toward your grade yet.{" "}
+        <Link className={styles.inlineLink} href={setupHref}>
+          Open the grade setup
+        </Link>
+      </p>
+    );
+  }
+
+  const selected = eligible.find((assignment) => assignment.id === assignmentId) ?? null;
+  const score = Number(scoreText);
+  const scoreValid =
+    scoreText.trim() !== "" &&
+    Number.isFinite(score) &&
+    score >= 0 &&
+    selected !== null &&
+    Number.isFinite(selected.pointsPossible) &&
+    score <= selected.pointsPossible;
+
+  const selectedTitle = answer ? assignments.find((assignment) => assignment.id === answer.assignmentId)?.title : null;
+  const current =
+    grade.grade.status === "calculated"
+      ? `${formatPercent(grade.grade.percentage)}${grade.letter ? ` (${grade.letter})` : ""}`
+      : null;
+
+  async function submit() {
+    if (!selected || !scoreValid || submitting) {
+      return;
+    }
+    const startedAt = ++requestId.current;
+    setSubmitting(true);
+    setError(null);
+    const response = await getCourseWhatIf(courseId, selected.id, score);
+    // An invalidated or unmounted tool takes nothing from this response: not
+    // the answer, not the error, not the loading flag.
+    if (requestId.current !== startedAt) {
+      return;
+    }
+    setSubmitting(false);
+    if (response.ok) {
+      setAnswer({ assignmentId: selected.id, score, data: response.data });
+    } else {
+      setAnswer(null);
+      setError(response.error);
+    }
+  }
+
+  return (
+    <>
+      <div className={styles.whatIfForm}>
+        <div className={styles.whatIfField}>
+          <label className={styles.whatIfLabel} htmlFor="what-if-assignment">
+            Assignment
+          </label>
+          <select
+            id="what-if-assignment"
+            className={styles.whatIfSelect}
+            value={assignmentId}
+            onChange={(event) => {
+              invalidate();
+              setAssignmentId(event.target.value);
+            }}
+          >
+            <option value="">Pick an ungraded assignment…</option>
+            {eligible.map((assignment) => (
+              <option key={assignment.id} value={assignment.id}>
+                {assignment.title}
+              </option>
+            ))}
+          </select>
+        </div>
+        {selected ? (
+          <Input
+            label={`Score (out of ${selected.pointsPossible})`}
+            hint="Hypothetical only; nothing is saved."
+            type="number"
+            inputMode="decimal"
+            step="any"
+            min={0}
+            max={selected.pointsPossible}
+            value={scoreText}
+            error={scoreText.trim() !== "" && !scoreValid ? `Enter a score from 0 to ${selected.pointsPossible}.` : null}
+            onChange={(event) => {
+              invalidate();
+              setScoreText(event.target.value);
+            }}
+          />
+        ) : null}
+        <Button onClick={submit} disabled={!selected || !scoreValid} loading={submitting}>
+          See the grade
+        </Button>
+      </div>
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      {answer && selectedTitle ? (
+        <div className={styles.whatIfResult} role="status">
+          {/* Clearly hypothetical, and read beside the grade it would replace. */}
+          <p className={styles.whatIfLine}>
+            Hypothetical: {formatPercent(answer.data.percentage)}
+            {answer.data.letter ? ` (${answer.data.letter})` : ""} with a {answer.score} on {selectedTitle}.{" "}
+            {current ? `Right now: ${current}.` : "You don't have a grade yet."}
+          </p>
+        </div>
+      ) : null}
+
+      <p className={styles.muted}>
+        Other ungraded work is left out of this number, so the real grade can differ.
+      </p>
     </>
   );
 }

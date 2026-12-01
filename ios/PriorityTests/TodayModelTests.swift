@@ -10,7 +10,9 @@ final class TodayAPIFake: TodayAPI {
     var doneResponse: APIResponse = .ok(Data("{}".utf8))
     var undoResponse: APIResponse = .ok(Data("{}".utf8))
     var doneGate: CheckedContinuation<Void, Never>?
+    var todayGate: CheckedContinuation<Void, Never>?
     var holdDone = false
+    var holdToday = false
 
     private(set) var calls: [String] = []
     private(set) var doneRanks: [Int] = []
@@ -18,7 +20,15 @@ final class TodayAPIFake: TodayAPI {
 
     func today() async -> APIResponse {
         calls.append("today")
+        if holdToday {
+            await withCheckedContinuation { todayGate = $0 }
+        }
         return todayResponses.isEmpty ? .offline : todayResponses.removeFirst()
+    }
+
+    func releaseToday() {
+        todayGate?.resume()
+        todayGate = nil
     }
 
     func markDone(_ assignmentId: String, rank: Int, listGeneratedAt: String, requestId: String) async -> APIResponse {
@@ -275,6 +285,88 @@ final class TodayModelTests: XCTestCase {
         fake.syncResponse = .offline
         await model.refresh()
         XCTAssertEqual(model.phase, .problem(.offline))
+    }
+
+    func testEmptyListWritesACaughtUpSnapshot() async {
+        let now = TodayFormat.parseDate("2026-11-16T15:00:00Z")!
+        let fake = TodayAPIFake()
+        fake.todayResponses = [todayJSON([])]
+        let store = SnapshotStoreFake()
+        let model = TodayModel(api: fake, snapshots: store, now: { now })
+        await model.load()
+        let written = TodaySnapshot.fromList([], generatedAt: "2026-11-16T15:00:00.000Z", now: now)
+        XCTAssertEqual(store.saved, [written])
+        XCTAssertEqual(written.display(at: now), .caughtUp)
+    }
+
+    func testMarkDoneAndUndoWriteTheListOnScreen() async {
+        let now = TodayFormat.parseDate("2026-11-16T15:00:00Z")!
+        let fake = TodayAPIFake()
+        fake.todayResponses = [todayJSON(["a", "b"]), todayJSON(["b"]), todayJSON(["a", "b"])]
+        let store = SnapshotStoreFake()
+        let model = TodayModel(api: fake, snapshots: store, now: { now })
+        await model.load()
+        XCTAssertEqual(store.saved.last?.item?.title, "Task a")
+        XCTAssertEqual(store.saved.last?.openCount, 2)
+
+        model.markDone(model.items[0])
+        XCTAssertEqual(store.saved.last?.item?.title, "Task b")
+        XCTAssertEqual(store.saved.last?.openCount, 1)
+        await settle()
+
+        await model.undo()
+        XCTAssertEqual(store.saved.last?.item?.title, "Task a")
+        XCTAssertEqual(store.saved.last?.openCount, 2)
+    }
+
+    // The response was already in flight when the student signed out. It still
+    // carries their list, and that list must not land in the widget.
+    func testResponseAfterSignOutDoesNotWrite() async {
+        let fake = TodayAPIFake()
+        fake.holdToday = true
+        fake.todayResponses = [todayJSON(["a"])]
+        let store = SnapshotStoreFake()
+        var epoch = 1
+        var signedIn = true
+        let model = TodayModel(
+            api: fake, snapshots: store,
+            epoch: { epoch }, isSignedIn: { signedIn }
+        )
+        let loading = Task { await model.load() }
+        let started = await waitUntilMainActor { fake.calls.contains("today") }
+        XCTAssertTrue(started)
+        epoch += 1
+        signedIn = false
+        fake.releaseToday()
+        await loading.value
+        XCTAssertTrue(store.saved.isEmpty)
+    }
+
+    // Same race after the next account is already signed in: the old response
+    // is still .ok, and isSignedIn() is true again, but the epoch moved.
+    func testResponseAfterTheAccountSwitchesDoesNotWrite() async {
+        let fake = TodayAPIFake()
+        fake.holdToday = true
+        fake.todayResponses = [todayJSON(["a"])]
+        let store = SnapshotStoreFake()
+        var epoch = 1
+        let model = TodayModel(api: fake, snapshots: store, epoch: { epoch }, isSignedIn: { true })
+        let loading = Task { await model.load() }
+        let started = await waitUntilMainActor { fake.calls.contains("today") }
+        XCTAssertTrue(started)
+        epoch += 1
+        fake.releaseToday()
+        await loading.value
+        XCTAssertTrue(store.saved.isEmpty)
+    }
+
+    func testSignedOutResponseDoesNotWrite() async {
+        let fake = TodayAPIFake()
+        fake.todayResponses = [.signedOut]
+        let store = SnapshotStoreFake()
+        let model = TodayModel(api: fake, snapshots: store)
+        await model.load()
+        XCTAssertTrue(store.saved.isEmpty)
     }
 }
 

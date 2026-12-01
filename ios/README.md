@@ -2,7 +2,7 @@
 
 SwiftUI app for iPhone, iOS 17 and later. Bundle id: `com.prioritycapstone.Priority`.
 
-The project uses Xcode's folder-synced groups, so any `.swift` file you add under `ios/Priority/` is picked up automatically. No project file edits are needed.
+The project uses Xcode's folder-synced groups, so any `.swift` file you add under `ios/Priority/` is picked up automatically. No project file edits are needed for the app target. `ios/Shared/` is compiled into both the app and the Today widget. The widget extension's sources live in `ios/PriorityWidget/`.
 
 ## Run in the Simulator
 
@@ -25,6 +25,8 @@ xcodebuild -project ios/Priority.xcodeproj -scheme Priority -destination 'platfo
 5. The first time, the phone may block the app. Open **Settings → General → VPN & Device Management**, trust your developer certificate, then run again.
 
 Don't commit your Team selection. `DEVELOPMENT_TEAM` is left blank on purpose so each person signs with their own account until the team's Apple Developer account is approved (PR-025).
+
+The Today widget uses an App Group. Provisioning that group on a free Personal Team is not verified. If signing fails on the capability, see [Today widget](#today-widget) below.
 
 ## Configuration (PURITY-097 setup)
 
@@ -115,7 +117,7 @@ Appearance**, with System, Light and Dark (default System). The choice is stored
 under the `appearance` key and applied once at the app root via `preferredColorScheme`, so every
 screen switches together and an unknown stored value falls back to System.
 
-Text and surface colors come from `ios/Priority/Theme.swift`, which defines light and dark values for
+Text and surface colors come from `ios/Shared/Theme.swift`, which defines light and dark values for
 each token as dynamic `UIColor`s backed by the trait environment. Dark values are the palette the app
 has always had; light values match the website's `html[data-theme="light"]` tokens in
 `src/app/globals.css`. The accent and launch colors come from the asset catalog, which follows the
@@ -155,6 +157,23 @@ mirrors `src/lib/today-list.ts`).
 
 Every API call goes through `AuthModel.request`, which applies the same rules as sign-in: refresh within
 60 seconds of expiry, one refresh and retry on a 401, and sign out only when Supabase refuses the session.
+
+## Today widget
+
+A home-screen and lock-screen widget shows the first open item: title, course, due text, share of the grade, and the letter tag when the row has one. An empty list shows "You're all caught up!". When there is nothing to show yet, the snapshot can't be read, its version is one the widget doesn't know, it was written on a different New York day, or a row that was not already overdue has reached its deadline, it says "Open Priority to update". Tapping it opens Today through `priority:///today`. Any other host or path is ignored. If nobody is signed in, the app shows the log-in screen.
+
+The app writes that snapshot after every Today list it puts on screen, including after Done and Undo, then asks WidgetKit to reload. The file is JSON in the App Group container `group.com.prioritycapstone.Priority` (`today-snapshot.json`), written atomically with complete-until-first-user-authentication protection, so the widget can read it on a locked phone after the first unlock. It holds the first row's displayed fields, that row's `dueAt` when the server sent one, the list's `generatedAt`, the New York day it was written, and how many items are still open. The due line is the text from when the list was saved. The widget drops the row once that deadline passes, when the row was not already overdue, and at the next New York midnight. The widget does not call the network or read the Keychain. Title, course, due text, share of grade, and the letter tag are marked privacy-sensitive, so iOS redacts them when the phone is locked and notification content is hidden.
+
+Sign-out clears the file before anything else, including while the revoke call is still in flight. A refused refresh does the same thing, which is how a deleted account or an expired session gets here. Signing in as someone else clears it again before that account is shown. A Today response that was already in flight for the previous student does not write.
+
+The extension target is **PriorityWidget**, bundle id `com.prioritycapstone.Priority.Widget`, iOS 17, embedded in the app. Families: small, medium, and the rectangular lock screen widget. `DEVELOPMENT_TEAM` is blank on this target too.
+
+The App Group entitlement is already listed in `ios/Priority/Priority.entitlements` and `ios/PriorityWidget/PriorityWidget.entitlements`. Provisioning it on a free Personal Team is not verified.
+
+- **Paid team.** Pick your team on both the Priority and PriorityWidget targets in Signing & Capabilities, and let Xcode register the group `group.com.prioritycapstone.Priority` when it asks. Don't commit the team id.
+- **Free Personal Team.** Provisioning the App Group on a free Personal Team is not verified. If the group container isn't available, the app skips the snapshot, with no crash and no error log, and the widget says "Open Priority to update".
+
+The same skip is what an unsigned build does (`CODE_SIGNING_ALLOWED=NO`): `containerURL(forSecurityApplicationGroupIdentifier:)` comes back nil, and the app does not touch the file.
 
 ## Notifications
 

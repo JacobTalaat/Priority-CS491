@@ -1,7 +1,7 @@
 import SwiftUI
 
-// One class: its grade, the breakdown by category, and a link to the website,
-// where weights are edited.
+// One class: its grade, what the final would take, the breakdown by category,
+// and a link to the website, where weights are edited.
 struct ClassDetailView: View {
     let link: ClassLink
     @ObservedObject var auth: AuthModel
@@ -22,7 +22,9 @@ struct ClassDetailView: View {
             if case .ready(let data) = model.phase {
                 summary(data)
                 breakdown(data)
-                if let url = ClassFormat.editURL(website: auth.websiteURL, courseId: link.courseId) {
+                finalExam(data)
+                if ClassFormat.showsWebsiteEdit(data.finalExam),
+                   let url = ClassFormat.editURL(website: auth.websiteURL, courseId: link.courseId) {
                     Section {
                         Link(destination: url) {
                             Label("Edit on the website", systemImage: "arrow.up.right.square")
@@ -159,5 +161,95 @@ struct ClassDetailView: View {
         return data.setupConfirmed
             ? "This class is graded on total points, so there are no categories."
             : "Confirm this class's weights on the website to see a breakdown."
+    }
+
+    // What the final would take. Sentences come from ClassFormat, the same ones
+    // the website shows. Picking the final stays on the website's grade setup.
+    @ViewBuilder
+    private func finalExam(_ data: ClassGradeResponse) -> some View {
+        Section {
+            switch ClassFormat.finalExamSection(data.finalExam) {
+            case .unavailable:
+                Text(ClassFormat.finalExamUnavailable)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            case .message(let text, let needsSetup):
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if needsSetup {
+                    gradeSetupPrompt
+                }
+            case .solved(let notice, let rows, let otherWorkPending):
+                if let notice {
+                    finalExamNotice(notice)
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    finalExamRow(row)
+                }
+                if otherWorkPending {
+                    Text(ClassFormat.otherWorkPendingNote)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        } header: {
+            Text("Final exam")
+                .foregroundStyle(Theme.secondary)
+                .accessibilityLabel("Final exam, what you need on the final")
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private func finalExamRow(_ row: ClassFormat.FinalExamRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.letter)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.badge)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Theme.secondary)
+            }
+            Text(row.sentence)
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func finalExamNotice(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+                .font(.subheadline)
+                .foregroundStyle(Theme.warning)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(Theme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var gradeSetupPrompt: some View {
+        if let url = ClassFormat.editURL(website: auth.websiteURL, courseId: link.courseId) {
+            Link(destination: url) {
+                Label(ClassFormat.openGradeSetup, systemImage: "arrow.up.right.square")
+            }
+            .accessibilityLabel(ClassFormat.openGradeSetup)
+        } else {
+            Text(ClassFormat.openGradeSetup)
+                .font(.body)
+                .foregroundStyle(Theme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

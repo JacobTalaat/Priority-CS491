@@ -9,6 +9,7 @@ import type { TodayItem, TodayResponse } from "@/lib/today-client";
 import { isValidTodayHours, readTodayHours, saveTodayHours } from "@/lib/today-hours";
 import { boundaryTag, dueLabel, shareLabel } from "@/lib/today-list";
 import styles from "./today.module.css";
+import { CaughtUpPanel } from "./caught-up-panel";
 import { EMPTY_PANEL, PlanDisclosure } from "./plan-panel";
 import type { PlansController } from "./plan-panel";
 import { usePlanPanels } from "./use-plan-panels";
@@ -535,6 +536,12 @@ export function TodayList() {
                 View classes
               </ButtonLink>
             </section>
+          ) : state.data.items.length === 0 ? (
+            // The caught-up case: the only empty branch left, so the panel
+            // speaks for Canvas. It mounts fresh here — a loud reload unmounts
+            // it during loading, a quiet reload that stays empty keeps it —
+            // and reads its Canvas facts on mount.
+            <CaughtUpPanel onSynced={() => void reload()} />
           ) : (
             <TodayItems items={state.data.items} onAction={handleAction} plans={plans} />
           )}

@@ -154,6 +154,67 @@ final class AuthModelTests: XCTestCase {
         XCTAssertEqual(store.readSession()?.refreshToken, "rt-fresh")
     }
 
+    // The snapshot is gone before Supabase is told, while the log-in screen is
+    // already up, so the next account cannot be written on top of this list.
+    func testSignOutClearsTheWidgetSnapshotBeforeRevoking() async {
+        let store = StoreFake()
+        store.seed(session())
+        let fetcher = BlockingRevoke()
+        let snapshots = SnapshotStoreFake()
+        let model = AuthModel(
+            config: testAppConfig, tokenStore: store, urlSession: TestTransport.urlSession(),
+            defaults: freshTestDefaults(), authFetcher: fetcher
+        )
+        model.snapshots = snapshots
+        model.restoreSession()
+        let signingOut = Task { await model.signOut() }
+        let revoking = await waitUntilMainActor { fetcher.started }
+        XCTAssertTrue(revoking)
+        XCTAssertEqual(snapshots.clears, 1)
+        XCTAssertEqual(model.state, .signedOut)
+        XCTAssertEqual(model.snapshotEpoch, 1)
+        fetcher.release()
+        await signingOut.value
+    }
+
+    // A deleted account and a dead session both end as a refresh Supabase
+    // refuses. That signs out, which drops the snapshot.
+    func testRefusedRefreshClearsTheWidgetSnapshot() async {
+        let store = StoreFake()
+        store.seed(session(expiresIn: -1))
+        let snapshots = SnapshotStoreFake()
+        let model = makeModel(store: store)
+        model.snapshots = snapshots
+        PolicyURLProtocol.set(400, forPath: tokenRefreshPath, json: #"{"error_code":"invalid_grant"}"#)
+        model.restoreSession()
+        let signedOut = await waitUntilMainActor { model.state == .signedOut }
+        XCTAssertTrue(signedOut)
+        XCTAssertGreaterThanOrEqual(snapshots.clears, 1)
+        XCTAssertNil(store.readSession())
+    }
+
+    // The previous list is cleared before the new account is shown, while the
+    // account check is still in flight.
+    func testSignInClearsTheSnapshotBeforeTheNewAccountIsShown() async {
+        let snapshots = SnapshotStoreFake()
+        let model = makeModel(store: StoreFake())
+        model.snapshots = snapshots
+        model.email = "student@school.edu"
+        model.password = "correct-horse"
+        PolicyURLProtocol.setTokenResponse(200, access: "at-new", refresh: "rt-new", expiresIn: 3_600, forPath: tokenGrantPath)
+        PolicyURLProtocol.set(200, forPath: mePath, json: #"{"id":"u1","email":"student@school.edu"}"#)
+        PolicyURLProtocol.gateRequest(toPath: mePath)
+        let signingIn = Task { await model.signIn() }
+        let reached = await waitUntilMainActor { PolicyURLProtocol.calls(toPath: mePath) >= 1 }
+        XCTAssertTrue(reached, "requests: \(PolicyURLProtocol.requests)")
+        XCTAssertNotEqual(model.state, .signedIn)
+        XCTAssertEqual(snapshots.clears, 1)
+        XCTAssertTrue(snapshots.saved.isEmpty)
+        PolicyURLProtocol.releaseGate()
+        await signingIn.value
+        XCTAssertEqual(model.state, .signedIn)
+    }
+
     // Basic restore path: a usable session in the store means signed in.
     func testRestoreFromKeychainShowsSignedIn() async {
         let store = StoreFake()
@@ -162,5 +223,39 @@ final class AuthModelTests: XCTestCase {
         model.restoreSession()
         XCTAssertEqual(model.state, .signedIn)
         XCTAssertNil(model.errorText)
+    }
+}
+
+// Holds sign-out's revoke open so a test can see that the snapshot was
+// cleared before the network call finishes.
+private final class BlockingRevoke: AuthFetching, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var didStart = false
+
+    var started: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return didStart
+    }
+
+    func signIn(email: String, password: String) async -> Result<AuthSession, AuthFailure> { .failure(.unavailable) }
+    func withRefreshToken(_ refreshToken: String) async -> Result<AuthSession, AuthFailure> { .failure(.unavailable) }
+
+    func revoke(_ session: AuthSession) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            didStart = true
+            waiter = continuation
+            lock.unlock()
+        }
+    }
+
+    func release() {
+        lock.lock()
+        let pending = waiter
+        waiter = nil
+        lock.unlock()
+        pending?.resume()
     }
 }

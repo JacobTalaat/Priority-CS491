@@ -117,13 +117,15 @@ function hoursPart(item: RankedItem): string | null {
   return hours === 1 ? "about 1 hour" : `about ${hours} hours`;
 }
 
-function articleFor(letter: string): string {
+export function articleFor(letter: string): string {
   // Grade letters may carry modifiers ("A-", "B+"); only the letter itself
   // decides the sound.
   return AN_LETTERS.has(letter[0].toUpperCase()) ? "an" : "a";
 }
 
-function boundaryPart(boundary: ReasonBoundary): string {
+// Shared so the nightly push can say the boundary exactly the way the ranked
+// list's reason says it, instead of growing a second phrasing.
+export function boundaryPart(boundary: ReasonBoundary): string {
   if (boundary.direction === "at-risk") {
     return `could drop you below ${articleFor(boundary.letter)} ${boundary.letter}`;
   }

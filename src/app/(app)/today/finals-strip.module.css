@@ -1,0 +1,56 @@
+/* The strip sits above the Today list during the last two weeks of term. */
+.strip {
+  margin-bottom: 24px;
+}
+
+.title {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.rows {
+  border-top: 1px solid var(--divider);
+  list-style: none;
+}
+
+.row {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--divider);
+}
+
+/* Name, term end and the sentence share one line that wraps, with the same
+   quiet separator dots the Today list reads between its meta spans. */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.line > * {
+  overflow-wrap: anywhere;
+}
+
+.line > * + *::before {
+  margin: 0 8px;
+  color: var(--muted);
+  content: "·";
+}
+
+.classLink {
+  font-weight: 600;
+  transition: color 160ms ease;
+}
+
+.classLink:hover {
+  color: var(--accent);
+}
+
+.setupLink {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

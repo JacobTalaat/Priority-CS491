@@ -6,11 +6,27 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		7A1F0000000000000000001F /* PriorityWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7A1F0000000000000000001C /* PriorityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		7A1F0000000000000000000A /* Config.xcconfig */ = {isa = PBXFileReference; explicitFileType = text.xcconfig; includeInIndex = 0; path = Config.xcconfig; sourceTree = "<group>"; };
 		7A1F0000000000000000000B /* PriorityTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PriorityTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A1F00000000000000000001 /* Priority.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Priority.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A1F0000000000000000001C /* PriorityWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PriorityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		7A1F0000000000000000002A /* Exceptions for "PriorityWidget" folder in "PriorityWidget" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				PriorityWidget.entitlements,
+			);
+			target = 7A1F00000000000000000023 /* PriorityWidget */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		7A1F0000000000000000000C /* PriorityTests */ = {
@@ -23,6 +39,19 @@
 			path = Priority;
 			sourceTree = "<group>";
 		};
+		7A1F0000000000000000001D /* PriorityWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				7A1F0000000000000000002A /* Exceptions for "PriorityWidget" folder in "PriorityWidget" target */,
+			);
+			path = PriorityWidget;
+			sourceTree = "<group>";
+		};
+		7A1F0000000000000000001E /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXContainerItemProxy section */
@@ -33,7 +62,28 @@
 			remoteGlobalIDString = 7A1F00000000000000000006;
 			remoteInfo = Priority;
 		};
+		7A1F00000000000000000020 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7A1F00000000000000000009 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7A1F00000000000000000023;
+			remoteInfo = PriorityWidget;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7A1F00000000000000000021 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7A1F0000000000000000001F /* PriorityWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		7A1F0000000000000000000E /* Frameworks */ = {
@@ -50,6 +100,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A1F00000000000000000024 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -58,6 +115,8 @@
 			children = (
 				7A1F0000000000000000000A /* Config.xcconfig */,
 				7A1F00000000000000000002 /* Priority */,
+				7A1F0000000000000000001E /* Shared */,
+				7A1F0000000000000000001D /* PriorityWidget */,
 				7A1F0000000000000000000C /* PriorityTests */,
 				7A1F00000000000000000005 /* Products */,
 			);
@@ -67,6 +126,7 @@
 			isa = PBXGroup;
 			children = (
 				7A1F00000000000000000001 /* Priority.app */,
+				7A1F0000000000000000001C /* PriorityWidget.appex */,
 				7A1F0000000000000000000B /* PriorityTests.xctest */,
 			);
 			name = Products;
@@ -104,13 +164,16 @@
 				7A1F00000000000000000007 /* Sources */,
 				7A1F00000000000000000003 /* Frameworks */,
 				7A1F00000000000000000008 /* Resources */,
+				7A1F00000000000000000021 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7A1F00000000000000000022 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7A1F00000000000000000002 /* Priority */,
+				7A1F0000000000000000001E /* Shared */,
 			);
 			name = Priority;
 			packageProductDependencies = (
@@ -118,6 +181,29 @@
 			productName = Priority;
 			productReference = 7A1F00000000000000000001 /* Priority.app */;
 			productType = "com.apple.product-type.application";
+		};
+		7A1F00000000000000000023 /* PriorityWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A1F00000000000000000029 /* Build configuration list for PBXNativeTarget "PriorityWidget" */;
+			buildPhases = (
+				7A1F00000000000000000026 /* Sources */,
+				7A1F00000000000000000024 /* Frameworks */,
+				7A1F00000000000000000025 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A1F0000000000000000001D /* PriorityWidget */,
+				7A1F0000000000000000001E /* Shared */,
+			);
+			name = PriorityWidget;
+			packageProductDependencies = (
+			);
+			productName = PriorityWidget;
+			productReference = 7A1F0000000000000000001C /* PriorityWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -136,6 +222,9 @@
 					CreatedOnToolsVersion = 26.2;
 					TestTargetID = 7A1F00000000000000000006;
 				};
+				7A1F00000000000000000023 = {
+					CreatedOnToolsVersion = 26.2;
+				};
 			};
 			};
 			buildConfigurationList = 7A1F00000000000000000011 /* Build configuration list for PBXProject "Priority" */;
@@ -153,6 +242,7 @@
 			projectRoot = "";
 			targets = (
 				7A1F00000000000000000006 /* Priority */,
+				7A1F00000000000000000023 /* PriorityWidget */,
 				7A1F0000000000000000000F /* PriorityTests */,
 			);
 		};
@@ -160,6 +250,13 @@
 
 /* Begin PBXResourcesBuildPhase section */
 		7A1F00000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7A1F00000000000000000025 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -183,6 +280,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A1F00000000000000000026 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -190,6 +294,11 @@
 			isa = PBXTargetDependency;
 			target = 7A1F00000000000000000006 /* Priority */;
 			targetProxy = 7A1F0000000000000000000D /* PBXContainerItemProxy */;
+		};
+		7A1F00000000000000000022 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A1F00000000000000000023 /* PriorityWidget */;
+			targetProxy = 7A1F00000000000000000020 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -363,6 +472,60 @@
 			};
 			name = Release;
 		};
+		7A1F00000000000000000027 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PriorityWidget/PriorityWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PriorityWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Priority;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.prioritycapstone.Priority.Widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7A1F00000000000000000028 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = PriorityWidget/PriorityWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PriorityWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Priority;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.prioritycapstone.Priority.Widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -389,6 +552,15 @@
 			buildConfigurations = (
 				7A1F00000000000000000019 /* Debug */,
 				7A1F0000000000000000001A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A1F00000000000000000029 /* Build configuration list for PBXNativeTarget "PriorityWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A1F00000000000000000027 /* Debug */,
+				7A1F00000000000000000028 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
