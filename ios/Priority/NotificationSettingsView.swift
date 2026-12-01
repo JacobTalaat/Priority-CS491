@@ -12,7 +12,7 @@ struct NotificationSettingsView: View {
         List {
             if let notice = model.notice {
                 NoticeText(text: notice)
-                    .listRowBackground(TodayView.surface)
+                    .listRowBackground(Theme.surface)
             }
             if model.phase == .ready {
                 Section {
@@ -20,7 +20,7 @@ struct NotificationSettingsView: View {
                     toggle("Due tomorrow", "Work due tomorrow, at your reminder time.", \.notifyDueTomorrow)
                     toggle("Grade posted", "A notification when a new grade is available.", \.notifyGradePosted)
                 }
-                .listRowBackground(TodayView.surface)
+                .listRowBackground(Theme.surface)
 
                 Section {
                     DatePicker("Reminder time", selection: time, displayedComponents: .hourAndMinute)
@@ -29,12 +29,13 @@ struct NotificationSettingsView: View {
                         .disabled(!model.canEditTime)
                 } footer: {
                     Text("When Tonight and Due tomorrow arrive, in New York time.")
+                        .foregroundStyle(Theme.secondary)
                 }
-                .listRowBackground(TodayView.surface)
+                .listRowBackground(Theme.surface)
             }
         }
         .scrollContentBackground(.hidden)
-        .background(TodayView.background)
+        .background(Theme.background)
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await Task { await model.load() }.value }
@@ -47,7 +48,7 @@ struct NotificationSettingsView: View {
         switch model.phase {
         case .loading:
             ProgressView("Loading notification settings…")
-                .foregroundStyle(TodayView.secondary)
+                .foregroundStyle(Theme.secondary)
         case .problem(let problem):
             ProblemView(problem: problem) { await model.load() }
         case .ready:
@@ -66,7 +67,7 @@ struct NotificationSettingsView: View {
                 Text(title)
                 Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(TodayView.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
         }
         .tint(.accentColor)

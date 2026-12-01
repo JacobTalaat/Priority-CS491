@@ -6,6 +6,8 @@ struct PriorityApp: App {
     // happen in exactly one place.
     @StateObject private var model = AuthModel()
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    // The Appearance setting lives here so every screen follows it.
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system
 
     var body: some Scene {
         WindowGroup {
@@ -30,6 +32,7 @@ struct PriorityApp: App {
             .onChange(of: model.state) { before, after in
                 if before == .signedIn, after == .signedOut { appDelegate.router.reset() }
             }
+            .preferredColorScheme(appearance.colorScheme)
         }
     }
 }

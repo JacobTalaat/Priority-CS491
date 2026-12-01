@@ -21,6 +21,7 @@ func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
 }
 let background = color(0x08090a)   // --background (dark)
 let accent = color(0x7fb2a4)       // --accent (dark)
+let lightAccent = color(0x2f6f60)  // --accent (light)
 let white = color(0xffffff)
 let black = color(0x000000)
 
@@ -86,6 +87,10 @@ render(size: 1024, fill: background, ink: accent, boxFraction: 0.6, name: "AppIc
 // Tinted appearance: iOS tints a grayscale icon, so the mark is white on black.
 render(size: 1024, fill: black, ink: white, boxFraction: 0.6, name: "AppIcon-Tinted.png")
 // Launch screen: just the mark on a transparent canvas, shown centred on the launch background.
-// 96 pt square (box) inside a 120 pt image, at 2x and 3x.
+// 96 pt square (box) inside a 120 pt image, at 2x and 3x. Dark PNGs are the
+// dark appearance; light ones (the same mark in the light accent) are the
+// default appearance.
 render(size: 240, fill: nil, ink: accent, boxFraction: 0.8, name: "LaunchMark@2x.png")
 render(size: 360, fill: nil, ink: accent, boxFraction: 0.8, name: "LaunchMark@3x.png")
+render(size: 240, fill: nil, ink: lightAccent, boxFraction: 0.8, name: "LaunchMark-Light@2x.png")
+render(size: 360, fill: nil, ink: lightAccent, boxFraction: 0.8, name: "LaunchMark-Light@3x.png")

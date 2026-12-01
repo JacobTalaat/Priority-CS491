@@ -1,17 +1,13 @@
 import SwiftUI
 
 // Sign-in screen, shown whenever there is no session in the Keychain. Same
-// dark palette and type feel as the website's login page.
+// palette and type feel as the website's login page, in light and dark.
 struct LogInView: View {
     @ObservedObject var model: AuthModel
 
-    private let background = Color(red: 8 / 255, green: 9 / 255, blue: 10 / 255)
-    private let secondary = Color(red: 155 / 255, green: 161 / 255, blue: 163 / 255)
-    private let field = Color(red: 22 / 255, green: 24 / 255, blue: 27 / 255)
-
     var body: some View {
         ZStack {
-            background.ignoresSafeArea()
+            Theme.background.ignoresSafeArea()
 
             VStack(spacing: 24) {
                 HStack(spacing: 10) {
@@ -23,7 +19,7 @@ struct LogInView: View {
                     Text("PRIORITY")
                         .font(.system(size: 14, weight: .semibold))
                         .tracking(2.2)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.foreground)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Priority")
@@ -35,20 +31,20 @@ struct LogInView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(12)
-                        .background(field, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
 
                     SecureField("Password", text: $model.password)
                         .textContentType(.password)
                         .autocorrectionDisabled()
                         .padding(12)
-                        .background(field, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
 
                     Button {
                         Task { await model.signIn() }
                     } label: {
                         HStack {
                             if model.isSigningIn {
-                                ProgressView().tint(.white)
+                                ProgressView().tint(Theme.onAccent)
                             } else {
                                 Text("Log in").font(.body.weight(.semibold))
                             }
@@ -56,7 +52,7 @@ struct LogInView: View {
                         .frame(maxWidth: .infinity)
                         .padding(12)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 8))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAccent)
                     }
                     .disabled(model.isSigningIn || model.configProblem != nil)
                     .accessibilityLabel("Log in")
@@ -64,11 +60,11 @@ struct LogInView: View {
                     if let problem = model.configProblem {
                         Text(problem)
                             .font(.footnote)
-                            .foregroundStyle(secondary)
+                            .foregroundStyle(Theme.secondary)
                     } else if let error = model.errorText {
                         Text(error)
                             .font(.footnote)
-                            .foregroundStyle(secondary)
+                            .foregroundStyle(Theme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityLabel(error)
                     }
@@ -77,6 +73,5 @@ struct LogInView: View {
             }
             .padding(.horizontal, 32)
         }
-        .preferredColorScheme(.dark)
     }
 }
