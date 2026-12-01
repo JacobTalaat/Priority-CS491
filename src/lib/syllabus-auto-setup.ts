@@ -104,10 +104,30 @@ function categoryFor(
   return byGroup ? byGroup.name : null;
 }
 
+// Places each assignment in the syllabus category it fits. An assignment the
+// syllabus doesn't account for (an "Absences" tracker, a survey) is left out
+// and doesn't count toward the grade; the Weights page lists it so the student
+// can place it by hand.
+export function mapToCategories(
+  categoryNames: string[],
+  assignments: SyllabusSetupInput["assignments"],
+): { assignmentId: string; category: string }[] {
+  const categories = categoryNames.map((name) => ({ name: name.trim(), key: nameKey(name), words: words(name) }));
+  const mappings: { assignmentId: string; category: string }[] = [];
+  for (const assignment of assignments) {
+    const category = categoryFor(assignment, categories);
+    if (category !== null) {
+      mappings.push({ assignmentId: assignment.id, category });
+    }
+  }
+  return mappings;
+}
+
 // A setup the syllabus states completely, ready to save without the student:
 // every category has a stated weight, they total 100, no Canvas group drops
 // scores, and every assignment worth points lands in one category without
-// guessing. Anything less is null and the student confirms by hand as before.
+// guessing; an assignment the syllabus doesn't mention is left out. Anything
+// less is null and the student confirms by hand as before.
 // Rules the grade engine can't apply (an absence penalty, extra credit) don't
 // stop it, the same as when the student confirms a read by hand: they are kept
 // as gradingNotes for the student to account for.
@@ -134,15 +154,14 @@ export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload
     return null;
   }
 
-  const assignmentMappings: { assignmentId: string; category: string }[] = [];
-  for (const assignment of input.assignments) {
-    const category = categoryFor(assignment, categories);
-    if (category !== null) {
-      assignmentMappings.push({ assignmentId: assignment.id, category });
-    } else if (assignment.pointsPossible > 0) {
-      return null;
-    }
-    // An unplaced assignment worth no points changes no grade, so it may stay out.
+  const assignmentMappings = mapToCategories(
+    suggestions.categories.map((category) => category.name),
+    input.assignments,
+  );
+  // Nothing on Canvas matching anything in the syllabus means the read and
+  // the course don't line up; applying it would grade nothing.
+  if (input.assignments.length > 0 && assignmentMappings.length === 0) {
+    return null;
   }
 
   const classDetails: Record<string, string | null> = {};

@@ -111,6 +111,55 @@ describe("applySyllabusSetup", () => {
     expect(m.readSuggestions).not.toHaveBeenCalled();
   });
 
+  it("places assignments posted after the syllabus was read, without reading it again", async () => {
+    m.courseFindUnique.mockResolvedValue(
+      courseRow({
+        syllabus: { source: "canvas", fingerprint: "text:abc" },
+        gradeSetup: {
+          source: "syllabus",
+          categories: SUGGESTIONS.categories,
+          assignmentMappings: [{ assignmentId: "a1", category: "Homework" }],
+        },
+        assignments: [
+          { id: "a1", title: "HW 1", pointsPossible: 10, assignmentGroup: { name: "Homework" } },
+          { id: "a2", title: "Midterm", pointsPossible: 100, assignmentGroup: { name: "Exams" } },
+          { id: "a3", title: "Final Exam", pointsPossible: 100, assignmentGroup: null },
+          { id: "a4", title: "Course survey", pointsPossible: 0, assignmentGroup: null },
+        ],
+      }),
+    );
+    await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 2 })).resolves.toBe("unchanged");
+    expect(m.readSuggestions).not.toHaveBeenCalled();
+    expect(m.setupUpdateMany).toHaveBeenCalledWith({
+      where: { courseId: "course-1", source: "syllabus" },
+      data: {
+        assignmentMappings: [
+          { assignmentId: "a1", category: "Homework" },
+          { assignmentId: "a2", category: "Exams" },
+          { assignmentId: "a3", category: "Exams" },
+        ],
+      },
+    });
+  });
+
+  it("leaves an unchanged setup alone when nothing new was posted", async () => {
+    m.courseFindUnique.mockResolvedValue(
+      courseRow({
+        syllabus: { source: "canvas", fingerprint: "text:abc" },
+        gradeSetup: {
+          source: "syllabus",
+          categories: SUGGESTIONS.categories,
+          assignmentMappings: [
+            { assignmentId: "a1", category: "Homework" },
+            { assignmentId: "a2", category: "Exams" },
+          ],
+        },
+      }),
+    );
+    await applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 2 });
+    expect(m.setupUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("waits for a later sync when the read budget is spent", async () => {
     await expect(applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 0 })).resolves.toBe("no-budget");
     expect(m.readSuggestions).not.toHaveBeenCalled();
