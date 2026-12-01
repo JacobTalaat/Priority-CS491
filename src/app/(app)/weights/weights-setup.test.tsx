@@ -827,6 +827,32 @@ describe("editing a confirmed setup", () => {
     });
   });
 
+  it("saving an edit keeps the syllabus's grading notes", async () => {
+    mockSaveGradeSetup.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { confirmed: true, courseId: "c-confirmed", confirmedAt: "2026-10-22T16:00:00.000Z" },
+    });
+    const notes = "Each absence drops one percentage point.\nExtra credit up to 5%.";
+    const withNotes: GradeSetupCourse = {
+      ...confirmedCourse,
+      gradeSetup: {
+        ...confirmedCourse.gradeSetup!,
+        source: "syllabus",
+        classDetails: { ...confirmedCourse.gradeSetup!.classDetails, gradingNotes: notes },
+      },
+    };
+    await withMounted(<WeightsSetup initialCourses={[withNotes]} />, async (container) => {
+      expect(container.textContent).toContain("Each absence drops one percentage point.");
+      await click(buttonNamed(container, "Edit setup"));
+      await typeInto(inputLabelled(container, "A"), "92");
+      await click(buttonNamed(container, "Save changes"));
+      const [, payload] = mockSaveGradeSetup.mock.calls[0] as [string, { classDetails: Record<string, unknown> }];
+      expect(payload.classDetails.gradingNotes).toBe(notes);
+      expect(container.textContent).toContain("Each absence drops one percentage point.");
+    });
+  });
+
   it("saving an edit sends the changed setup and returns to the summary", async () => {
     mockSaveGradeSetup.mockResolvedValue({
       ok: true,

@@ -190,6 +190,17 @@ describe("buildSyllabusSetup", () => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions(overrides as Partial<SyllabusSuggestions>) }))).toBeNull();
   });
 
+  it.each([
+    "Each absence after three drops your grade by one percentage point.",
+    "Late work drops 10% per day.",
+    "Missing the lab drops a letter grade.",
+    "Attendance is required; see the grading scale above.",
+  ])("keeps a policy-only rule (%s) as a note", (rule) => {
+    const built = buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }));
+    expect(built).not.toBeNull();
+    expect(built!.classDetails.gradingNotes).toBe(rule);
+  });
+
   it("keeps rules it can't calculate as notes instead of giving up", () => {
     const built = buildSyllabusSetup(
       input({ suggestions: suggestions({ unsupportedRules: ["Each absence drops one percentage point.", "Extra credit up to 5%."] }) }),
@@ -238,6 +249,13 @@ describe("buildSyllabusSetup", () => {
     "Exam scores may be curved.",
     "Two quizzes will be dropped.",
     "The final exam replaces your lowest midterm.",
+    "Only the best five of six homework scores count.",
+    "A replacement exam may substitute for the midterm score.",
+    "Drop two quiz scores worth 10 points each.",
+    "Your two worst homework scores do not count.",
+    "One quiz is excluded from the average.",
+    "The final counts double.",
+    "The midterm is curved.",
   ])("leaves a rule that changes the math (%s) for the student to confirm", (rule) => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }))).toBeNull();
   });

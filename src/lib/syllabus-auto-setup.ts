@@ -37,16 +37,41 @@ function nameKey(text: string): string {
   return words(text).join(" ");
 }
 
-// A syllabus rule that changes how scores combine (dropping the lowest,
-// counting the best few, curving, replacing one score with another). Applying
-// weights without it would give a confidently wrong grade, so the student
-// confirms by hand. Policy text (attendance, make-ups, extra credit) only
-// becomes a note.
-const MATH_RULE =
-  /\bdrop(s|ped|ping)?\b(?![^.]*\b(percent|percentage|letter|points?)\b)|\blowest\b|\bbest\s+\d+|\btop\s+\d+\s+of\b|\bcurve[ds]?\b|\breplace[sd]?\b|\bscaled?\b/i;
+// A syllabus rule that changes how scores combine (dropping or not counting
+// some scores, counting only the best few, curving, replacing one score with
+// another). Applying weights without it would give a confidently wrong grade,
+// so the student confirms by hand. The reader's wording is free text, so this
+// errs toward review: any sign of score math blocks automatic confirmation,
+// and only what is left becomes a note (attendance, make-ups, extra credit).
+
+// A grade penalty, not a dropped score: "drops one percentage point",
+// "drops your grade by 5%", "drops a letter grade". Only the grade, a count
+// and the unit may follow.
+const PENALTY_DROP =
+  /\bdrop(s|ped|ping)?\s+((your|the|their)\s+((final|overall|course)\s+)?grade\s+)?(by\s+)?(a|an|one|two|three|four|five|half\s+a|\d+(\.\d+)?)\s*(%|percent(age)?(\s+points?)?|letter(\s+grades?)?|grade\s+steps?)(?![\w-])/gi;
+
+const SCORE_MATH = [
+  /\bdrop/i, // drop, drops, dropped, droppable
+  /\b(lowest|worst|highest|best|top)\b/i,
+  /\bcurv(e|ed|es|ing)\b/i,
+  /\breplac/i, // replace, replaces, replacement
+  /\bsubstitut/i,
+  /\b(instead|in\s+place)\s+of\b/i,
+  /\bscal(e|ed|es|ing)\b(?<!\b(grading|grade|letter)\s+scale)/i,
+  /\bexclud/i,
+  /\bignor/i,
+  /\bomit/i,
+  /\bforgiv/i,
+  /\boverrid/i,
+  /\bsupersed/i,
+  /\b(not|n't|never)\s+(be\s+)?count/i,
+  /\bcount(s|ed)?\s+(only|double|twice|for\s+(double|twice))\b/i,
+  /\bonly\b[^.]*\bcount/i,
+];
 
 function changesTheMath(rule: string): boolean {
-  return MATH_RULE.test(rule);
+  const withoutPenalties = rule.replace(PENALTY_DROP, " ");
+  return SCORE_MATH.some((pattern) => pattern.test(withoutPenalties));
 }
 
 // Groups Canvas makes on its own, which hold every kind of work.
