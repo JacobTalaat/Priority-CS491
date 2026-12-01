@@ -113,9 +113,9 @@ export function resolveWeightPrecedence(input: WeightPrecedenceInput): WeightPre
   // occurrence, weighted by the sum of their positive weights. A syllabus category with no
   // Canvas group of the same name is not added, because Canvas's groups already hold all of
   // the course's work and adding one would double count.
-  const suggestionsWeightByName = new Map<string, number | null>();
+  const suggestionsByName = new Map<string, SuggestedCategory>();
   for (const suggested of suggestedCategories) {
-    suggestionsWeightByName.set(nameKey(suggested.name), suggested.weight);
+    suggestionsByName.set(nameKey(suggested.name), suggested);
   }
   const mergedGroups = new Map<
     string,
@@ -149,9 +149,14 @@ export function resolveWeightPrecedence(input: WeightPrecedenceInput): WeightPre
       // confirmable without the syllabus's help.
       return { name: entry.name, weight: "0" };
     }
-    const suggestedWeight = suggestionsWeightByName.get(nameKey(entry.name));
-    if (suggestedWeight !== undefined && suggestedWeight !== null) {
-      return { name: entry.name, weight: String(suggestedWeight) };
+    // A weight borrowed from the syllabus brings its extra-credit flag with it.
+    const suggested = suggestionsByName.get(nameKey(entry.name));
+    if (suggested !== undefined && suggested.weight !== null) {
+      return {
+        name: entry.name,
+        weight: String(suggested.weight),
+        ...(suggested.extraCredit === true ? { extraCredit: true } : {}),
+      };
     }
     // A Canvas 0 keeps showing "0" even unfilled, while a group Canvas gave no weight for
     // beats blank: the syllabus fills it or the student does.

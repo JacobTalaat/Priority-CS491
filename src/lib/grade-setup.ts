@@ -54,7 +54,12 @@ export function withFinalExamCategory(setup: GradeSetupPayload): GradeSetupPaylo
   // An existing "Final exam" / "Final" category takes the weight only when nothing but
   // the picked final is graded in it. A name is not enough: a "Final" category can hold a
   // final project, and pooling that with the exam would weight both by their combined share.
+  // A bonus category never takes it: the final's weight must stay part of the
+  // regular 100, not become extra credit.
   const existingFinal = categories.find((category) => {
+    if (isExtraCredit(category)) {
+      return false;
+    }
     const normalizedName = category.name.trim().toLowerCase();
     if (normalizedName !== "final exam" && normalizedName !== "final") {
       return false;
@@ -70,7 +75,11 @@ export function withFinalExamCategory(setup: GradeSetupPayload): GradeSetupPaylo
   } else {
     // Category names must stay unique, so a taken name gets a plain suffix.
     const taken = new Set(categories.map((category) => category.name.trim().toLowerCase()));
-    finalCategoryName = taken.has("final exam") ? "Final exam (picked)" : "Final exam";
+    finalCategoryName = !taken.has("final exam")
+      ? "Final exam"
+      : !taken.has("final exam (picked)")
+        ? "Final exam (picked)"
+        : "Final exam (regular)";
     categories.push({ name: finalCategoryName, weight: setup.finalExamWeight });
   }
 
