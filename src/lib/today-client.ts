@@ -61,3 +61,35 @@ export function undoItem(assignmentId: string, requestId: string) {
     { method: "DELETE", token: getToken(), headers: actionHeaders(requestId) },
   );
 }
+
+// One step of a saved plan, in order.
+export type PlanStep = { title: string; minutes: number };
+
+// GET /plan: the saved plan, plus whether it still describes the assignment
+// (the same hash comparison the Today ranking makes).
+export type SavedPlanResponse = {
+  steps: PlanStep[];
+  totalMinutes: number;
+  cached: true;
+  current: boolean;
+};
+
+// POST /plan: the plan just made or served from the cache.
+export type MadePlanResponse = { steps: PlanStep[]; totalMinutes: number; cached: boolean };
+
+// Reads the saved plan only: this route never calls the AI.
+export function getPlan(assignmentId: string) {
+  return apiRequest<SavedPlanResponse>(
+    `/api/assignments/${encodeURIComponent(assignmentId)}/plan`,
+    { token: getToken() },
+  );
+}
+
+// Makes the plan for the whole assignment. No hoursAvailable is ever sent:
+// the saved plan is the full estimate, never tonight's slice.
+export function makePlan(assignmentId: string) {
+  return apiRequest<MadePlanResponse>(
+    `/api/assignments/${encodeURIComponent(assignmentId)}/plan`,
+    { method: "POST", token: getToken() },
+  );
+}

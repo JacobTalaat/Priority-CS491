@@ -37,6 +37,9 @@ export type BeforePlanAiCall = () => Promise<DailyReserve>;
 export type SavedPlan = {
   steps: PlanStepList;
   totalMinutes: number;
+  // The hash the plan was made from, so a caller can compare it against the
+  // assignment as it is now (the comparison ranking-data.ts makes).
+  inputHash: string;
 };
 
 export type SavedPlanHours = {
@@ -211,5 +214,5 @@ export async function getSavedPlan(userId: string, assignmentId: string): Promis
   if (steps === null) {
     return null;
   }
-  return { steps, totalMinutes: row.totalMinutes };
+  return { steps, totalMinutes: row.totalMinutes, inputHash: row.inputHash };
 }

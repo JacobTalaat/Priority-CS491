@@ -242,6 +242,134 @@
   outline-offset: 2px;
 }
 
+.planArea {
+  display: grid;
+  width: 100%;
+  justify-items: start;
+}
+
+.planToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.planToggle:hover {
+  color: var(--foreground);
+}
+
+/* The same quiet chevron as the row's own disclosure, rotated while open. */
+.planToggle::after {
+  color: var(--muted);
+  content: "›";
+  font-weight: 400;
+  transition: transform 160ms ease;
+}
+
+.planToggle[aria-expanded="true"]::after {
+  transform: rotate(90deg);
+}
+
+.planPanel {
+  display: grid;
+  width: 100%;
+  max-width: 640px;
+  justify-items: start;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+/* Focus lands here programmatically when a panel button is pressed, purely
+   to keep it off the body, so the ring would only be noise. */
+.planPanel:focus {
+  outline: none;
+}
+
+.planStatus {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* The status region stays mounted while the panel is open, so an empty one
+   must not take up space. */
+.planStatus:empty {
+  display: none;
+}
+
+.planContent {
+  display: grid;
+  width: 100%;
+  justify-items: start;
+  gap: 6px;
+}
+
+.planSteps {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+.planSteps li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.planStepTitle {
+  overflow-wrap: anywhere;
+}
+
+.planStepMinutes {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.planTotal {
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.planNote {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.planFresh {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.planStale {
+  color: var(--warning);
+  font-size: 13px;
+}
+
+.planError {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.planActions {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
 .side {
   display: flex;
   align-items: center;
@@ -288,7 +416,8 @@
 
 .skipButton:focus-visible,
 .doneButton:focus-visible,
-.undoButton:focus-visible {
+.undoButton:focus-visible,
+.planToggle:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
 }

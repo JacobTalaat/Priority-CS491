@@ -441,12 +441,12 @@ describe("getSavedPlan", () => {
     store.row = null;
   });
 
-  it("returns the saved plan with steps and total", async () => {
+  it("returns the saved plan with steps, total, and the hash it was made from", async () => {
     store.row = planRow();
 
     const saved = await getSavedPlan("user-1", "assignment-1");
 
-    expect(saved).toEqual({ steps: STEPS, totalMinutes: 80 });
+    expect(saved).toEqual({ steps: STEPS, totalMinutes: 80, inputHash: planInputHash(MEMBER_INPUT) });
   });
 
   it("answers null when nothing is saved", async () => {
