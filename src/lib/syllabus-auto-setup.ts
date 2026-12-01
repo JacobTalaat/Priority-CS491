@@ -55,7 +55,7 @@ const POLICY_TOPIC =
 // credit "on top of" the grade, extra credit "excluded from the weights", and
 // the grading scale itself.
 const NEUTRAL_PHRASES = [
-  /\bdrop(s|ped|ping)?\s+((your|the|their)\s+((final|overall|course)\s+)?grade\s+)?(by\s+)?(a|an|one|two|three|four|five|half\s+a|\d+(\.\d+)?)\s*(%|percent(age)?(\s+points?)?|letter(\s+grades?)?|grade\s+steps?)(?![\w-])/gi,
+  /\bdrop(s|ped|ping)?\s+((your|the|their)\s+((final|overall|course)\s+)?grade\s+)?(by\s+|of\s+)?(a|an|one|two|three|four|five|half\s+a|\d+(\.\d+)?)\s*(full\s+)?(%|percent(age)?(\s+(points?|grades?))?|letter(\s+grades?)?|grade\s+steps?)(?![\w-])/gi,
   /\bon\s+top\s+of\b/gi,
   /\b(is|are)\s+(not\s+)?(included\s+in|excluded\s+from|outside(\s+of)?)\s+(the\s+)?((regular|normal|category)\s+)*(weights?|weighting|total|100\s*%?)/gi,
   /\b(grading|grade|letter)\s+scale\b/gi,
