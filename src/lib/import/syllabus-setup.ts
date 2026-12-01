@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { buildSyllabusSetup } from "@/lib/syllabus-auto-setup";
+import { buildSyllabusSetup, mapToCategories } from "@/lib/syllabus-auto-setup";
 import { readSyllabusSuggestions } from "@/lib/syllabus-reader";
 import { readSyllabusDocument } from "@/lib/syllabus-document";
 import { findCanvasSyllabus } from "./canvas-syllabus";
@@ -28,6 +28,47 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
+type CourseRow = {
+  assignments: { id: string; title: string; pointsPossible: number; assignmentGroup: { name: string } | null }[];
+  gradeSetup: { source: string; categories: unknown; assignmentMappings: unknown } | null;
+};
+
+// The syllabus hasn't changed, but the professor may have posted work since it
+// was read (the final, a new quiz). Those are placed in the saved categories
+// the same way, without reading the syllabus again. Existing placements stay,
+// including any the student made, and only a syllabus setup is touched.
+async function placeNewAssignments(courseId: string, row: CourseRow): Promise<void> {
+  const setup = row.gradeSetup;
+  if (setup?.source !== "syllabus" || !Array.isArray(setup.categories) || !Array.isArray(setup.assignmentMappings)) {
+    return;
+  }
+  const existing = setup.assignmentMappings as { assignmentId: string; category: string }[];
+  const placed = new Set(existing.map((mapping) => mapping.assignmentId));
+  const unplaced = row.assignments.filter((assignment) => !placed.has(assignment.id));
+  if (unplaced.length === 0) {
+    return;
+  }
+  const names = (setup.categories as { name?: unknown }[])
+    .map((category) => category.name)
+    .filter((name): name is string => typeof name === "string");
+  const added = mapToCategories(
+    names,
+    unplaced.map((assignment) => ({
+      id: assignment.id,
+      title: assignment.title,
+      pointsPossible: assignment.pointsPossible,
+      groupName: assignment.assignmentGroup?.name ?? null,
+    })),
+  );
+  if (added.length === 0) {
+    return;
+  }
+  await prisma.courseGradeSetup.updateMany({
+    where: { courseId, source: "syllabus" },
+    data: { assignmentMappings: [...existing, ...added] },
+  });
+}
+
 // Finds the course's syllabus on Canvas, reads it, and saves the weights when
 // the syllabus states them completely (source "syllabus"). A setup the student
 // saved or one built from Canvas weights is never touched, and neither is a
@@ -47,7 +88,7 @@ export async function applySyllabusSetup(
         select: { id: true, title: true, pointsPossible: true, assignmentGroup: { select: { name: true } } },
         orderBy: [{ title: "asc" }, { id: "asc" }],
       },
-      gradeSetup: { select: { source: true } },
+      gradeSetup: { select: { source: true, categories: true, assignmentMappings: true } },
       syllabus: { select: { source: true, fingerprint: true } },
     },
   });
@@ -63,6 +104,7 @@ export async function applySyllabusSetup(
     return "not-found";
   }
   if (found.fingerprint !== null && row.syllabus?.fingerprint === found.fingerprint) {
+    await placeNewAssignments(course.id, row);
     return "unchanged";
   }
   if (budget.readsLeft <= 0) {
@@ -82,6 +124,7 @@ export async function applySyllabusSetup(
     // its contents, so an unchanged one isn't sent to the AI again.
     fingerprint = found.fingerprint ?? `content:${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}`;
     if (row.syllabus?.fingerprint === fingerprint) {
+      await placeNewAssignments(course.id, row);
       return "unchanged";
     }
     const read = await readSyllabusDocument(bytes);

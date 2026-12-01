@@ -1111,7 +1111,13 @@ function ConfirmedSummary({
           </ul>
         </section>
       ) : null}
-      {missing > 0 ? (
+      {missing > 0 && fromSyllabus ? (
+        <Notice tone="warning">
+          {missing === 1 ? "1 assignment doesn’t" : `${missing} assignments don’t`} match anything in the syllabus, so{" "}
+          {missing === 1 ? "it doesn’t" : "they don’t"} count toward your grade. Edit the setup if{" "}
+          {missing === 1 ? "it belongs" : "they belong"} in a category.
+        </Notice>
+      ) : missing > 0 ? (
         <Notice tone="warning">
           {missing === 1 ? "1 assignment was" : `${missing} assignments were`} added since you confirmed and{" "}
           {missing === 1 ? "isn’t" : "aren’t"} in a category yet. Edit the setup to add{" "}

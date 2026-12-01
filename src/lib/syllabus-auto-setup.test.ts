@@ -139,7 +139,20 @@ describe("buildSyllabusSetup", () => {
     ).toBeNull();
   });
 
-  it("gives up when an assignment worth points fits no category", () => {
+  it("leaves out an assignment the syllabus doesn't mention, even one worth points", () => {
+    const built = buildSyllabusSetup(
+      input({
+        assignments: [
+          { id: "a1", title: "Homework 1", pointsPossible: 10, groupName: "Assignments" },
+          { id: "a2", title: "Absences", pointsPossible: 10, groupName: "Assignments" },
+        ],
+        groups: [{ name: "Assignments", hasDropRules: false }],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([{ assignmentId: "a1", category: "Homework" }]);
+  });
+
+  it("gives up when nothing on Canvas matches the syllabus", () => {
     expect(
       buildSyllabusSetup(
         input({ assignments: [{ id: "a1", title: "Lab 2", pointsPossible: 10, groupName: "Labs" }] }),
