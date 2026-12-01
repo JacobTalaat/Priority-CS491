@@ -113,8 +113,8 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
         pointsPossible: assignment.pointsPossible,
         hoursAvailable: null,
       });
-      const hours =
-        plan !== undefined && plan.inputHash === currentHash ? plan.totalMinutes / 60 : null;
+      const current = plan !== undefined && plan.inputHash === currentHash;
+      const hours = current ? plan.totalMinutes / 60 : null;
       items.push({
         assignmentId: assignment.id,
         courseId: course.id,
@@ -124,6 +124,9 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
         dueAt: assignment.hasDueDate && assignment.dueAt ? assignment.dueAt : null,
         share: shares.get(assignment.id) ?? null,
         hours,
+        // The steps ride along under the same currency as the hours: a stale
+        // plan or an unparseable steps blob carries neither.
+        planSteps: current && plan.steps ? plan.steps : null,
         graded,
       });
     }

@@ -1,4 +1,5 @@
 import type { LetterBoundary } from "@/lib/letter-boundary";
+import type { PlanStep } from "@/lib/plan-steps";
 
 export type OpenWorkItem = {
   assignmentId: string;
@@ -11,6 +12,10 @@ export type OpenWorkItem = {
   // The saved AI plan's total, in hours, when that plan still matches the
   // assignment's inputs; the score divides by it (default 1 when null).
   hours: number | null;
+  // The same plan's steps, carried for "Spread it out" under the same currency
+  // as the hours: present only while the plan is current and its steps parse.
+  // Informational only — the score never reads it.
+  planSteps?: PlanStep[] | null;
   graded: boolean;
 };
 

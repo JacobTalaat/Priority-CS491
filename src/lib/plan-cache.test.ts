@@ -416,10 +416,19 @@ describe("savedPlanHours", () => {
     mockPlanFindMany.mockReset().mockResolvedValue([]);
   });
 
-  it("maps every saved plan's total and hash in one query", async () => {
+  it("maps every saved plan's total, hash and steps in one query", async () => {
     mockPlanFindMany.mockResolvedValue([
-      { assignmentId: "a", totalMinutes: 90, inputHash: "hash-a" },
-      { assignmentId: "b", totalMinutes: 45, inputHash: "hash-b" },
+      {
+        assignmentId: "a",
+        totalMinutes: 90,
+        inputHash: "hash-a",
+        steps: [
+          { title: "Skim the brief", minutes: 20 },
+          { title: "Draft the outline", minutes: 50 },
+          { title: "Review and submit", minutes: 20 },
+        ],
+      },
+      { assignmentId: "b", totalMinutes: 45, inputHash: "hash-b", steps: [] },
     ]);
 
     const plans = await savedPlanHours("user-1");
@@ -427,10 +436,19 @@ describe("savedPlanHours", () => {
     expect(mockPlanFindMany).toHaveBeenCalledTimes(1);
     expect(mockPlanFindMany).toHaveBeenCalledWith({
       where: { userId: "user-1" },
-      select: { assignmentId: true, totalMinutes: true, inputHash: true },
+      select: { assignmentId: true, totalMinutes: true, inputHash: true, steps: true },
     });
-    expect(plans.get("a")).toEqual({ totalMinutes: 90, inputHash: "hash-a" });
-    expect(plans.get("b")).toEqual({ totalMinutes: 45, inputHash: "hash-b" });
+    expect(plans.get("a")).toEqual({
+      totalMinutes: 90,
+      inputHash: "hash-a",
+      steps: [
+        { title: "Skim the brief", minutes: 20 },
+        { title: "Draft the outline", minutes: 50 },
+        { title: "Review and submit", minutes: 20 },
+      ],
+    });
+    // A steps blob that breaks the plan bounds keeps the estimate but no steps.
+    expect(plans.get("b")).toEqual({ totalMinutes: 45, inputHash: "hash-b", steps: null });
     expect(plans.size).toBe(2);
   });
 });

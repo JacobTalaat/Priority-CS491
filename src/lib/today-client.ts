@@ -93,3 +93,49 @@ export function makePlan(assignmentId: string) {
     { method: "POST", token: getToken() },
   );
 }
+
+// One step of one assignment, as "Spread it out" placed it in an evening.
+export type SpreadStep = {
+  assignmentId: string;
+  title: string;
+  course: string;
+  stepTitle: string;
+  minutes: number;
+  // True for a step longer than the whole evening budget: it took an
+  // otherwise empty evening by itself.
+  overBudget: boolean;
+};
+
+// One evening that received steps. `day` is YYYY-MM-DD in America/New_York.
+export type SpreadEvening = { day: string; minutes: number; steps: SpreadStep[] };
+
+// Why a step could not be placed: "before-due" when the item's last usable
+// evening sits inside the window (or before it — work due this morning
+// already missed tonight), "window" when the item is undated or due past the
+// next two weeks.
+export type SpreadOverflowReason = "before-due" | "window";
+
+// A step that could not be placed on or before its assignment's last usable
+// evening.
+export type SpreadOverflowStep = SpreadStep & {
+  dueDay: string | null;
+  reason: SpreadOverflowReason;
+};
+
+// An open item with no current plan, so it never got steps to spread.
+export type SpreadUnplannedItem = { assignmentId: string; title: string; dueDay: string | null };
+
+// GET /api/today/spread: read-only — it never calls the AI and saves nothing.
+export type SpreadResponse = {
+  generatedAt: string;
+  today: string;
+  evenings: SpreadEvening[];
+  overflow: SpreadOverflowStep[];
+  unplanned: SpreadUnplannedItem[];
+};
+
+export function getSpread(hours: number) {
+  return apiRequest<SpreadResponse>(`/api/today/spread?hours=${encodeURIComponent(String(hours))}`, {
+    token: getToken(),
+  });
+}
