@@ -52,6 +52,11 @@ final class AuthModel: ObservableObject {
     // Called as sign-out starts. Whatever it returns runs after the student is
     // signed out, with the old session, to forget this device's push token.
     var signingOutHook: (@MainActor () -> ((AuthSession) async -> Void)?)?
+    // The Today widget's snapshot. Nil in tests that don't care about it.
+    var snapshots: (any TodaySnapshotStoring)?
+    // Bumped every time the snapshot is dropped. A Today request still in
+    // flight captured the old value and must not write after that.
+    private(set) var snapshotEpoch = 0
     // A delete that failed during sign-out; retried on the next launch.
     private static let pendingDeleteKey = "priority.pendingSignOutDelete"
     private var pendingDelete: Bool
@@ -101,6 +106,8 @@ final class AuthModel: ObservableObject {
         if pendingDelete {
             // Finish the sign-out delete that failed last time. Until it
             // succeeds, never surface the leftover session as signed in.
+            // The snapshot goes first, in case the last sign-out died mid-way.
+            dropWidgetSnapshot()
             do {
                 try tokenStore.deleteSession()
                 pendingDelete = false
@@ -113,6 +120,7 @@ final class AuthModel: ObservableObject {
             return
         }
         guard let session = tokenStore.readSession() else {
+            dropWidgetSnapshot()
             state = .signedOut
             return
         }
@@ -146,6 +154,9 @@ final class AuthModel: ObservableObject {
 
         switch await authClient.signIn(email: trimmedEmail, password: password) {
         case .success(let session):
+            // Drop the previous account's widget list before this session is
+            // stored, so nothing of theirs can be written after the switch.
+            dropWidgetSnapshot()
             do {
                 try tokenStore.saveSession(session)
                 storageFallback = nil
@@ -169,8 +180,10 @@ final class AuthModel: ObservableObject {
     }
 
     // The token is cleared before Supabase is told, so logging out works at
-    // once even with no internet.
+    // once even with no internet. The widget snapshot is dropped first, before
+    // any await, so a later account cannot be preceded by this one's list.
     func signOut() async {
+        dropWidgetSnapshot()
         let session = reloadSession()
         let forgetDevice = signingOutHook?()
         do {
@@ -285,6 +298,14 @@ final class AuthModel: ObservableObject {
             }
             return .offline
         }
+    }
+
+    // Sign-out, a refresh Supabase refuses (a deleted account comes back that
+    // way), and signing in as someone else all come through here. The epoch
+    // moves first so an in-flight Today response cannot write the old list.
+    private func dropWidgetSnapshot() {
+        snapshotEpoch += 1
+        snapshots?.clear()
     }
 
     // The in-memory session used when the Keychain could not be updated after
