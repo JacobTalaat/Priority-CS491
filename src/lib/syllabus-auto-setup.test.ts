@@ -55,9 +55,9 @@ describe("buildSyllabusSetup", () => {
     });
   });
 
-  it("prefers the Canvas group over the title", () => {
+  it("uses the Canvas group when the title names no category", () => {
     const built = buildSyllabusSetup(
-      input({ assignments: [{ id: "a1", title: "Exam review worksheet", pointsPossible: 10, groupName: "Homework" }] }),
+      input({ assignments: [{ id: "a1", title: "Reading response 3", pointsPossible: 10, groupName: "Homework" }] }),
     );
     expect(built!.assignmentMappings).toEqual([{ assignmentId: "a1", category: "Homework" }]);
   });
@@ -171,11 +171,52 @@ describe("buildSyllabusSetup", () => {
     ["a missing weight", { categories: [{ name: "Homework", weight: null }, { name: "Exams", weight: 100 }] }],
     ["weights that don't total 100", { categories: [{ name: "Homework", weight: 30 }, { name: "Exams", weight: 50 }] }],
     ["a separate final exam weight", { finalExamWeight: 20 }],
-    ["an unsupported rule", { unsupportedRules: ["Lowest quiz dropped"] }],
     ["no categories", { categories: [] }],
     ["two categories that read the same", { categories: [{ name: "Quiz", weight: 50 }, { name: "Quizzes", weight: 50 }] }],
   ])("gives up on %s", (_label, overrides) => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions(overrides as Partial<SyllabusSuggestions>) }))).toBeNull();
+  });
+
+  it("keeps rules it can't calculate as notes instead of giving up", () => {
+    const built = buildSyllabusSetup(
+      input({ suggestions: suggestions({ unsupportedRules: ["Each absence drops one percentage point.", "Extra credit up to 5%."] }) }),
+    );
+    expect(built).not.toBeNull();
+    expect(built!.unsupportedRules).toEqual([]);
+    expect(built!.classDetails.gradingNotes).toBe("Each absence drops one percentage point.\nExtra credit up to 5%.");
+  });
+
+  it("puts exams and projects filed in Canvas's default Assignments group in their own categories", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Assignments", weight: 15 },
+            { name: "Attendance", weight: 5 },
+            { name: "Midterm Exam 1", weight: 20 },
+            { name: "Midterm Exam 2", weight: 20 },
+            { name: "Project", weight: 40 },
+          ],
+        }),
+        groups: [{ name: "Assignments", hasDropRules: false }, { name: "Imported Assignments", hasDropRules: false }],
+        assignments: [
+          { id: "a1", title: "HW1", pointsPossible: 10, groupName: "Assignments" },
+          { id: "a2", title: "Attendance 12", pointsPossible: 1, groupName: "Imported Assignments" },
+          { id: "a3", title: "Midterm 1", pointsPossible: 100, groupName: "Assignments" },
+          { id: "a4", title: "Midterm2", pointsPossible: 100, groupName: "Assignments" },
+          { id: "a5", title: "Project Final Report and Materials", pointsPossible: 50, groupName: "Assignments" },
+          { id: "a6", title: "Paper Discussion 1", pointsPossible: 5, groupName: "Assignments" },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Assignments" },
+      { assignmentId: "a2", category: "Attendance" },
+      { assignmentId: "a3", category: "Midterm Exam 1" },
+      { assignmentId: "a4", category: "Midterm Exam 2" },
+      { assignmentId: "a5", category: "Project" },
+      { assignmentId: "a6", category: "Assignments" },
+    ]);
   });
 
   it("gives up when a Canvas group drops scores", () => {

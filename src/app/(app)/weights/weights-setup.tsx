@@ -1019,6 +1019,9 @@ function ConfirmedSummary({
   const confirmedOn = new Date(saved.confirmedAt);
   const fromCanvas = saved.source === "canvas";
   const fromSyllabus = saved.source === "syllabus";
+  // Rules a syllabus read couldn't turn into math, kept when sync applied it.
+  const notes = saved.classDetails.gradingNotes;
+  const gradingNotes = typeof notes === "string" ? notes.split("\n").filter((rule) => rule.trim() !== "") : [];
   const cutoffs = Object.entries(saved.cutoffs)
     .sort(([, a], [, b]) => b - a)
     .map(([label, value]) => `${label} ${value}`)
@@ -1066,6 +1069,19 @@ function ConfirmedSummary({
         ) : null}
       </ul>
       {cutoffs ? <p className={styles.description}>Cutoffs: {cutoffs}</p> : null}
+      {gradingNotes.length > 0 ? (
+        <section aria-label="What the syllabus also said">
+          <Notice tone="warning">
+            The syllabus has grading rules Priority cannot calculate automatically. Account for these
+            yourself when you check your grades:
+          </Notice>
+          <ul className={styles.weightList}>
+            {gradingNotes.map((rule, index) => (
+              <li key={`${index}-${rule}`}>{rule}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {missing > 0 ? (
         <Notice tone="warning">
           {missing === 1 ? "1 assignment was" : `${missing} assignments were`} added since you confirmed and{" "}

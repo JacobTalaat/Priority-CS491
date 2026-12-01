@@ -147,7 +147,7 @@ describe("applySyllabusSetup", () => {
     m.courseFindUnique.mockResolvedValue(
       courseRow({ syllabus: { source: "canvas", fingerprint: "text:old" }, gradeSetup: { source: "syllabus" } }),
     );
-    m.readSuggestions.mockResolvedValue({ ok: true, suggestions: { ...SUGGESTIONS, unsupportedRules: ["drop lowest"] } });
+    m.readSuggestions.mockResolvedValue({ ok: true, suggestions: { ...SUGGESTIONS, categories: [{ name: "Homework", weight: null }] } });
     await applySyllabusSetup(CREDENTIALS, COURSE, "user-1", { readsLeft: 1 });
     expect(m.setupDeleteMany).toHaveBeenCalledWith({ where: { courseId: "course-1", source: "syllabus" } });
   });

@@ -37,6 +37,9 @@ function nameKey(text: string): string {
   return words(text).join(" ");
 }
 
+// Groups Canvas makes on its own, which hold every kind of work.
+const GENERIC_GROUPS = new Set(["assignment", "imported assignment"]);
+
 // The category an assignment belongs to, or null when no single category
 // fits. Its Canvas group decides first, since that is how the professor filed
 // it; otherwise the title must name exactly one category ("Homework 3" in
@@ -46,39 +49,59 @@ function categoryFor(
   assignment: SyllabusSetupInput["assignments"][number],
   categories: { name: string; key: string; words: string[] }[],
 ): string | null {
-  if (assignment.groupName !== null) {
-    const groupKey = nameKey(assignment.groupName);
-    const byGroup = categories.filter((category) => category.key === groupKey);
-    if (byGroup.length === 1) {
-      return byGroup[0].name;
-    }
-  }
   const titleWords = new Set(words(assignment.title));
+  // 1. A title that names a category outright ("Midterm 2", "Project Final
+  // Report"). The more specific category wins ("Final Exam" over "Exams").
   const fits = categories.filter(
     (category) => category.words.length > 0 && category.words.every((word) => titleWords.has(word)),
   );
-  if (fits.length === 0) {
-    // A longer category name ("Homework Assignments") still fits a title
-    // that shares only some of its words ("Homework4"), when exactly one
-    // category shares the most.
-    const shared = categories.map((category) => category.words.filter((word) => titleWords.has(word)).length);
-    const top = Math.max(0, ...shared);
-    const leaders = categories.filter((_, index) => shared[index] === top);
-    return top > 0 && leaders.length === 1 ? leaders[0].name : null;
+  if (fits.length > 0) {
+    const most = Math.max(...fits.map((category) => category.words.length));
+    const best = fits.filter((category) => category.words.length === most);
+    return best.length === 1 ? best[0].name : null;
   }
-  const most = Math.max(...fits.map((category) => category.words.length));
-  const best = fits.filter((category) => category.words.length === most);
-  return best.length === 1 ? best[0].name : null;
+  const byGroup = (() => {
+    if (assignment.groupName === null) {
+      return null;
+    }
+    const groupKey = nameKey(assignment.groupName);
+    const matches = categories.filter((category) => category.key === groupKey);
+    return matches.length === 1 ? { name: matches[0].name, generic: GENERIC_GROUPS.has(groupKey) } : null;
+  })();
+  // 2. A group the professor made and named for a category ("Quizzes").
+  if (byGroup && !byGroup.generic) {
+    return byGroup.name;
+  }
+  // 3. A longer category name ("Midterm Exam 1") still fits a title that
+  // shares only some of its words ("Midterm 1"), when exactly one category
+  // shares the most. A shared number alone ("HW1" and "Midterm Exam 1") is
+  // no match; numbers only settle a tie between words ("Midterm 1" is Midterm
+  // Exam 1, not Midterm Exam 2).
+  const shared = categories.map((category) => {
+    const common = category.words.filter((word) => titleWords.has(word));
+    const named = common.filter((word) => !/^\d+$/.test(word)).length;
+    return named === 0 ? 0 : named * 100 + (common.length - named);
+  });
+  const top = Math.max(0, ...shared);
+  const leaders = categories.filter((_, index) => shared[index] === top);
+  if (top > 0 && leaders.length === 1) {
+    return leaders[0].name;
+  }
+  // 4. Canvas's catch-all group, last: it holds exams and projects too, so it
+  // only decides for work whose title names nothing ("Paper Discussion 1").
+  return byGroup ? byGroup.name : null;
 }
 
 // A setup the syllabus states completely, ready to save without the student:
-// every category has a stated weight, they total 100, nothing needs a rule the
-// grade engine can't apply, and every assignment worth points lands in one
-// category without guessing. Anything less is null and the student confirms
-// by hand as before.
+// every category has a stated weight, they total 100, no Canvas group drops
+// scores, and every assignment worth points lands in one category without
+// guessing. Anything less is null and the student confirms by hand as before.
+// Rules the grade engine can't apply (an absence penalty, extra credit) don't
+// stop it, the same as when the student confirms a read by hand: they are kept
+// as gradingNotes for the student to account for.
 export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload | null {
   const { suggestions } = input;
-  if (suggestions.unsupportedRules.length > 0 || input.groups.some((group) => group.hasDropRules)) {
+  if (input.groups.some((group) => group.hasDropRules)) {
     return null;
   }
   if (suggestions.categories.length === 0 || suggestions.categories.some((category) => category.weight === null)) {
@@ -120,6 +143,9 @@ export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload
   const contacts = formatContacts(suggestions.contacts);
   if (contacts) {
     classDetails.contacts = contacts;
+  }
+  if (suggestions.unsupportedRules.length > 0) {
+    classDetails.gradingNotes = suggestions.unsupportedRules.join("\n");
   }
   const candidate = {
     categories: suggestions.categories.map((category) => ({ name: category.name.trim(), weight: category.weight })),
