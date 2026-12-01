@@ -165,7 +165,22 @@ const confirmedCourse: GradeSetupCourse = {
       finalExamAssignmentId: "a2",
     },
     confirmedAt: "2026-10-20T16:00:00.000Z",
+    source: "student",
     unsupportedRules: [],
+  },
+};
+
+const canvasConfirmedCourse: GradeSetupCourse = {
+  ...confirmedCourse,
+  id: "c-canvas-confirmed",
+  name: "Data Structures",
+  gradeSetup: {
+    ...confirmedCourse.gradeSetup!,
+    // Like the real thing: sync saves no grading scale and no class details.
+    cutoffs: {},
+    classDetails: {},
+    confirmedAt: "2026-11-14T16:00:00.000Z",
+    source: "canvas",
   },
 };
 
@@ -345,7 +360,7 @@ describe("final exam picker", () => {
   it("offers every assignment, plus none, and starts on none for a new setup", () => {
     const html = renderToStaticMarkup(<WeightsSetup initialCourses={[course]} />);
     expect(html).toMatch(/<label[^>]*for="final-exam-assignment"[^>]*>Final exam<\/label>/);
-    expect(html).toContain('<option value="" selected="">No final exam in this class</option>');
+    expect(html).toContain('<option value="" selected="">Not on Canvas, or no final exam</option>');
     expect(html).toContain('<option value="a1">Homework 1</option>');
     expect(html).toContain('<option value="a2">Project 1</option>');
   });
@@ -387,9 +402,9 @@ describe("confirmProblems", () => {
     ]);
   });
 
-  it("asks for the final exam when it carries weight but none is picked", () => {
+  it("says what to do when the final carries weight but none is picked", () => {
     expect(confirmProblems({ ...valid(), finalExamAssignmentId: "" }, assignments)).toEqual([
-      "Pick which assignment is the final exam, or set the final exam weight to 0.",
+      "Your final isn't a Canvas assignment, so put its weight in a category (for example Final Exam) and set the final exam weight to 0.",
     ]);
   });
 
@@ -708,6 +723,64 @@ describe("editing a confirmed setup", () => {
     expect(html).not.toContain("<form");
   });
 
+  it("a student-confirmed summary shows no Canvas label", () => {
+    const html = renderToStaticMarkup(<WeightsSetup initialCourses={[confirmedCourse]} />);
+    expect(html).toContain("Confirmed Oct 20, 2026.");
+    expect(html).not.toContain("From Canvas, edit anytime");
+    expect(html).not.toContain("Imported from Canvas");
+  });
+
+  it("a Canvas-confirmed summary shows the From Canvas label and description", () => {
+    const html = renderToStaticMarkup(<WeightsSetup initialCourses={[canvasConfirmedCourse]} />);
+    expect(html).toContain("From Canvas, edit anytime");
+    expect(html).toContain("Imported from Canvas Nov 14, 2026. Your grade for this class uses them.");
+    expect(html).not.toContain("Confirmed Nov 14, 2026.");
+    // The auto setup asserts no grading scale, so the summary shows no cutoffs line.
+    expect(html).not.toContain("Cutoffs:");
+    expect(html).toMatch(/<h2[^>]*>Confirmed setup<\/h2>/);
+    expect(html).toMatch(/<button[^>]*>Edit setup<\/button>/);
+  });
+
+  it("editing a Canvas setup with no saved cutoffs starts from the default grading scale", async () => {
+    await withMounted(<WeightsSetup initialCourses={[canvasConfirmedCourse]} />, async (container) => {
+      await click(buttonNamed(container, "Edit setup"));
+      expect(inputLabelled(container, "A").value).toBe("90");
+      expect(inputLabelled(container, "B").value).toBe("80");
+      expect(inputLabelled(container, "F").value).toBe("0");
+    });
+  });
+
+  it("the ownership note shows only while editing a Canvas setup", async () => {
+    await withMounted(<WeightsSetup initialCourses={[canvasConfirmedCourse]} />, async (container) => {
+      expect(container.textContent).not.toContain("Saving makes this your own setup.");
+      await click(buttonNamed(container, "Edit setup"));
+      expect(container.textContent).toContain(
+        "Saving makes this your own setup. Canvas changes won't update it after that."
+      );
+    });
+    await withMounted(<WeightsSetup initialCourses={[confirmedCourse]} />, async (container) => {
+      await click(buttonNamed(container, "Edit setup"));
+      expect(container.textContent).not.toContain("Saving makes this your own setup.");
+    });
+    await withMounted(<WeightsSetup initialCourses={[course]} />, async (container) => {
+      expect(container.textContent).not.toContain("Saving makes this your own setup.");
+    });
+  });
+
+  it("editing a Canvas-confirmed setup saves it as the student's own", async () => {
+    mockSaveGradeSetup.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { confirmed: true, courseId: "c-canvas-confirmed", confirmedAt: "2026-11-15T16:00:00.000Z" },
+    });
+    await withMounted(<WeightsSetup initialCourses={[canvasConfirmedCourse]} />, async (container) => {
+      await click(buttonNamed(container, "Edit setup"));
+      await click(buttonNamed(container, "Save changes"));
+      expect(container.textContent).not.toContain("From Canvas, edit anytime");
+      expect(container.textContent).toContain("Confirmed Nov 15, 2026.");
+    });
+  });
+
   it("warns when assignments were added after confirming", () => {
     const withNewAssignment: GradeSetupCourse = {
       ...confirmedCourse,
@@ -782,6 +855,85 @@ describe("editing a confirmed setup", () => {
       await click(buttonNamed(container, "Save changes"));
       expect(container.querySelector("form")).not.toBeNull();
       expect(container.textContent).toContain("Weights must total 100.");
+    });
+  });
+});
+
+describe("notification offer after confirming", () => {
+  const savedOk = {
+    ok: true,
+    status: 200,
+    data: { confirmed: true, courseId: "c-canvas", confirmedAt: "2026-11-16T16:00:00.000Z" },
+  };
+
+  function setPermission(permission: NotificationPermission) {
+    window.Notification = { permission, requestPermission: vi.fn() } as unknown as typeof Notification;
+    window.PushManager = class {} as unknown as typeof PushManager;
+    Object.defineProperty(window.navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration: vi.fn().mockResolvedValue(undefined) },
+    });
+  }
+
+  beforeEach(() => {
+    mockSaveGradeSetup.mockReset();
+    mockUploadProps.mockReset();
+    window.localStorage.clear();
+    setPermission("default");
+  });
+
+  async function confirmCanvasCourse(container: HTMLElement) {
+    await click(buttonNamed(container, "Enter weights manually"));
+    await click(buttonNamed(container, "Confirm and save"));
+  }
+
+  it("does not offer notifications before any class is confirmed", async () => {
+    await withMounted(<WeightsSetup initialCourses={[canvasCourse]} />, async (container) => {
+      expect(container.textContent).not.toContain("Get a reminder before work is due?");
+    });
+  });
+
+  it("offers notifications right after the first confirm", async () => {
+    mockSaveGradeSetup.mockResolvedValue(savedOk);
+    await withMounted(<WeightsSetup initialCourses={[canvasCourse]} />, async (container) => {
+      await confirmCanvasCourse(container);
+      expect(container.textContent).toContain("Get a reminder before work is due?");
+      expect(buttonNamed(container, "Turn on notifications")).toBeTruthy();
+      // The browser's own prompt waits for the student's click.
+      expect(window.Notification.requestPermission).not.toHaveBeenCalled();
+    });
+  });
+
+  it("Not now hides the offer and remembers it", async () => {
+    mockSaveGradeSetup.mockResolvedValue(savedOk);
+    await withMounted(<WeightsSetup initialCourses={[canvasCourse]} />, async (container) => {
+      await confirmCanvasCourse(container);
+      await click(buttonNamed(container, "Not now"));
+      expect(container.textContent).not.toContain("Get a reminder before work is due?");
+      expect(window.localStorage.getItem("priority-notification-prompt-dismissed")).toBe("1");
+    });
+  });
+
+  it("does not offer after a dismissal, an edit, or once permission was answered", async () => {
+    mockSaveGradeSetup.mockResolvedValue(savedOk);
+    window.localStorage.setItem("priority-notification-prompt-dismissed", "1");
+    await withMounted(<WeightsSetup initialCourses={[canvasCourse]} />, async (container) => {
+      await confirmCanvasCourse(container);
+      expect(container.textContent).not.toContain("Get a reminder before work is due?");
+    });
+
+    window.localStorage.clear();
+    setPermission("denied");
+    await withMounted(<WeightsSetup initialCourses={[canvasCourse]} />, async (container) => {
+      await confirmCanvasCourse(container);
+      expect(container.textContent).not.toContain("Get a reminder before work is due?");
+    });
+
+    setPermission("default");
+    await withMounted(<WeightsSetup initialCourses={[confirmedCourse]} />, async (container) => {
+      await click(buttonNamed(container, "Edit setup"));
+      await click(buttonNamed(container, "Save changes"));
+      expect(container.textContent).not.toContain("Get a reminder before work is due?");
     });
   });
 });

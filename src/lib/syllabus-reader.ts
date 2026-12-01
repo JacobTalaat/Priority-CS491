@@ -1,5 +1,6 @@
 import "server-only";
 import { AiError, completeChat, type AiMessage } from "@/lib/ai";
+import { neutralizeDelimiters, parseJsonReply } from "@/lib/ai-prompt-text";
 
 export type SyllabusCategorySuggestion = { name: string; weight: number | null };
 export type SyllabusContactSuggestion = { name: string | null; role: string | null; email: string | null };
@@ -73,23 +74,40 @@ export function buildSyllabusReaderMessages(syllabusText: string): AiMessage[] {
   ].join(" ");
   return [
     { role: "system", content: system },
-    { role: "user", content: `<syllabus>\n${truncated}\n</syllabus>` },
+    { role: "user", content: `<syllabus>\n${neutralizeDelimiters(truncated)}\n</syllabus>` },
   ];
+}
+
+// Models sometimes repeat the final exam's category weight in finalExamWeight even when the
+// prompt forbids it, which would make the Weights form total past 100; such duplicates are
+// neutralised the same way isCompleteTotal tolerates rounding.
+export function normalizeFinalExamWeight(
+  categories: SyllabusCategorySuggestion[],
+  finalExamWeight: number | null
+): number | null {
+  if (finalExamWeight === null || finalExamWeight <= 0) {
+    return finalExamWeight;
+  }
+  const statedTotal = categories.reduce(
+    (sum, category) => sum + (category.weight === null ? 0 : category.weight),
+    0
+  );
+  if (Math.abs(statedTotal - 100) <= 0.001) {
+    return 0;
+  }
+  const repeatedFinalCategory = categories.find(
+    (category) =>
+      /final/i.test(category.name) &&
+      !/project/i.test(category.name) &&
+      category.weight === finalExamWeight
+  );
+  return repeatedFinalCategory ? 0 : finalExamWeight;
 }
 
 export function parseSyllabusSuggestions(raw: string): SyllabusSuggestions | null {
   let parsed: unknown;
   try {
-    const trimmed = raw.trim();
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-      if (!fence) {
-        return null;
-      }
-      parsed = JSON.parse(fence[1]);
-    }
+    parsed = parseJsonReply(raw);
   } catch {
     return null;
   }
@@ -160,7 +178,7 @@ export function parseSyllabusSuggestions(raw: string): SyllabusSuggestions | nul
 
   return {
     categories,
-    finalExamWeight: parseWeight(parsed.finalExamWeight),
+    finalExamWeight: normalizeFinalExamWeight(categories, parseWeight(parsed.finalExamWeight)),
     cutoffs,
     latePolicy: parseBoundedString(parsed.latePolicy, 2000),
     officeHours: parseBoundedString(parsed.officeHours, 2000),

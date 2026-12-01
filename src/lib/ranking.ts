@@ -5,6 +5,7 @@ export type OpenWorkItem = {
   courseId: string;
   courseName: string;
   title: string;
+  htmlUrl?: string | null;
   dueAt: Date | null;
   share: number | null;
   // The saved AI plan's total, in hours, when that plan still matches the

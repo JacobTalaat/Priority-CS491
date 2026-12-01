@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Notice, PageHeader, TextArea } from "@/components/ui";
+import { Button, ButtonLink, Input, Notice, PageHeader, TextArea } from "@/components/ui";
 import { mappingSummary, unmappedAssignmentIds } from "@/lib/assignment-mapping";
 import { detailText, detailValue, formatContacts } from "@/lib/class-details";
+import { FINAL_NOT_ON_CANVAS_MESSAGE } from "@/lib/final-exam-setup-message";
 import type { GradeSetupPayload } from "@/lib/grade-setup";
 import { getGradeSetupCourses, saveGradeSetup } from "@/lib/grade-setup-client";
 import type { GradeSetupCourse } from "@/lib/grade-setup-client";
@@ -18,6 +19,9 @@ import {
 import type { SyllabusSuggestions } from "@/lib/syllabus-client";
 import { SyllabusUpload } from "@/components/syllabus/syllabus-upload";
 import { logEvent } from "@/lib/usage";
+import { NotificationOffer } from "@/components/notifications/notification-offer";
+import { browserPermission, readPromptDismissed, shouldOfferNotifications } from "@/lib/notification-prompt";
+import { findBrowserSubscription } from "@/lib/push-subscribe";
 import styles from "./weights.module.css";
 
 type CategoryField = { name: string; weight: string };
@@ -74,9 +78,14 @@ function formForCourse(course: GradeSetupCourse): FormState {
         saved.assignmentMappings.map((mapping) => [mapping.assignmentId, mapping.category]),
       ),
       finalExamWeight: String(saved.finalExamWeight),
-      cutoffs: Object.fromEntries(
-        Object.entries(saved.cutoffs).map(([label, cutoff]) => [label, String(cutoff)]),
-      ),
+      // An auto setup confirmed from Canvas saves no grading scale, so the editor
+      // starts from the same defaults a brand-new manual setup gets.
+      cutoffs:
+        Object.keys(saved.cutoffs).length === 0
+          ? { ...DEFAULT_CUTOFFS }
+          : Object.fromEntries(
+              Object.entries(saved.cutoffs).map(([label, cutoff]) => [label, String(cutoff)]),
+            ),
       instructor: typeof saved.classDetails.instructor === "string" ? saved.classDetails.instructor : "",
       section: typeof saved.classDetails.section === "string" ? saved.classDetails.section : "",
       credits:
@@ -267,7 +276,7 @@ export function confirmProblems(form: FormState, assignments: { id: string }[]):
     finalExamWeight <= 100 &&
     !assignments.some((assignment) => assignment.id === form.finalExamAssignmentId)
   ) {
-    problems.push("Pick which assignment is the final exam, or set the final exam weight to 0.");
+    problems.push(FINAL_NOT_ON_CANVAS_MESSAGE);
   }
   const total = categories.reduce(
     (sum, category) => sum + (Number.isFinite(category.weight) ? category.weight : 0),
@@ -350,7 +359,8 @@ export function applySyllabusRead(
 export function WeightsSetup({
   initialCourses,
   initialCourseId,
-}: { initialCourses?: GradeSetupCourse[]; initialCourseId?: string } = {}) {
+  returnToOnboarding = false,
+}: { initialCourses?: GradeSetupCourse[]; initialCourseId?: string; returnToOnboarding?: boolean } = {}) {
   const [courses, setCourses] = useState<GradeSetupCourse[]>(initialCourses ?? []);
   const [selectedCourseId, setSelectedCourseId] = useState(
     () => pickCourse(initialCourses ?? [], initialCourseId)?.id ?? "",
@@ -368,6 +378,8 @@ export function WeightsSetup({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  // The notification offer: only after a class is confirmed for the first time.
+  const [offerNotifications, setOfferNotifications] = useState(false);
 
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) ?? null;
   const hasCanvasWeights = selectedCourse
@@ -576,7 +588,8 @@ export function WeightsSetup({
     logEvent("setup_confirmed");
     const savedCourse = {
       ...selectedCourse,
-      gradeSetup: { ...payload, confirmedAt: result.data.confirmedAt },
+      // A student save takes ownership, so sync stops managing this setup.
+      gradeSetup: { ...payload, confirmedAt: result.data.confirmedAt, source: "student" as const },
     };
     setCourses((current) => current.map((course) => (course.id === savedCourse.id ? savedCourse : course)));
     setEditing(false);
@@ -585,6 +598,18 @@ export function WeightsSetup({
       tone: "success",
       text: wasConfirmed ? "Your changes are saved." : "Your grade setup is confirmed and saved.",
     });
+    if (!wasConfirmed) {
+      void maybeOfferNotifications();
+    }
+  }
+
+  async function maybeOfferNotifications() {
+    const permission = browserPermission();
+    if (!shouldOfferNotifications({ firstConfirm: true, permission, alreadySubscribed: false, dismissed: readPromptDismissed() })) {
+      return;
+    }
+    const alreadySubscribed = (await findBrowserSubscription()) !== null;
+    setOfferNotifications(!alreadySubscribed);
   }
 
   function startEditing() {
@@ -612,6 +637,11 @@ export function WeightsSetup({
         eyebrow="Grade weights"
         title="Weights"
         description="Set up each class using its syllabus, Canvas weights, or your own categories."
+        actions={
+          returnToOnboarding ? (
+            <ButtonLink href="/onboarding" variant="secondary">Back to setup</ButtonLink>
+          ) : undefined
+        }
       />
 
       {state === "loading" ? <p className={styles.status} role="status">Loading your classes…</p> : null}
@@ -668,6 +698,8 @@ export function WeightsSetup({
               <Button onClick={() => setManualMode(true)}>Enter weights manually</Button>
             </div>
           ) : null}
+
+          {offerNotifications ? <NotificationOffer onClose={() => setOfferNotifications(false)} /> : null}
 
           {selectedCourse?.gradeSetup && !editing ? (
             <ConfirmedSummary course={selectedCourse} message={message} onEdit={startEditing} />
@@ -767,13 +799,15 @@ export function WeightsSetup({
                   }
                   aria-describedby="final-exam-assignment-hint"
                 >
-                  <option value="">No final exam in this class</option>
+                  <option value="">Not on Canvas, or no final exam</option>
                   {selectedCourse.assignments.map((assignment) => (
                     <option key={assignment.id} value={assignment.id}>{assignment.title}</option>
                   ))}
                 </select>
                 <p className={styles.description} id="final-exam-assignment-hint">
-                  Pick the assignment that is your final, so Priority can show the score you need on it.
+                  Pick the Canvas assignment that is your final so Priority can show the score you
+                  need on it. If your final is only in the syllabus, keep it as a category above and
+                  leave this as Not on Canvas.
                 </p>
               </div>
               <p className={isCompleteTotal(totalWeight) ? styles.totalValid : styles.totalInvalid} role="status">
@@ -915,6 +949,11 @@ export function WeightsSetup({
                 </div>
               ) : null}
 
+              {selectedCourse.gradeSetup?.source === "canvas" ? (
+                <p className={styles.description}>
+                  Saving makes this your own setup. Canvas changes won&apos;t update it after that.
+                </p>
+              ) : null}
               <div className={styles.actions}>
                 <Button
                   type="submit"
@@ -974,6 +1013,7 @@ function ConfirmedSummary({
   }
   const missing = assignmentsMissingFromSetup(course);
   const confirmedOn = new Date(saved.confirmedAt);
+  const fromCanvas = saved.source === "canvas";
   const cutoffs = Object.entries(saved.cutoffs)
     .sort(([, a], [, b]) => b - a)
     .map(([label, value]) => `${label} ${value}`)
@@ -982,13 +1022,22 @@ function ConfirmedSummary({
     <section className={styles.canvasWeights} aria-labelledby="confirmed-setup">
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
       <div className={styles.formHeading}>
-        <h2 className={styles.sectionTitle} id="confirmed-setup">
-          Confirmed setup
-        </h2>
+        <div className={styles.headingRow}>
+          <h2 className={styles.sectionTitle} id="confirmed-setup">
+            Confirmed setup
+          </h2>
+          {fromCanvas ? (
+            <span className={styles.sourceTag}>From Canvas, edit anytime</span>
+          ) : null}
+        </div>
         <p className={styles.description}>
-          {Number.isNaN(confirmedOn.getTime())
-            ? "Your grade for this class uses these weights."
-            : `Confirmed ${confirmedDateFormatter.format(confirmedOn)}. Your grade for this class uses these weights.`}
+          {fromCanvas
+            ? Number.isNaN(confirmedOn.getTime())
+              ? "Your professor's Canvas weights. Your grade for this class uses them."
+              : `Imported from Canvas ${confirmedDateFormatter.format(confirmedOn)}. Your grade for this class uses them.`
+            : Number.isNaN(confirmedOn.getTime())
+              ? "Your grade for this class uses these weights."
+              : `Confirmed ${confirmedDateFormatter.format(confirmedOn)}. Your grade for this class uses these weights.`}
         </p>
       </div>
       <ul className={styles.weightList} aria-label="Confirmed weights">
