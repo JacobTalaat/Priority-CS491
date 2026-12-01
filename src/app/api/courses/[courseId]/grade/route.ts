@@ -3,10 +3,15 @@ import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { parseSavedSetup, withFinalExamCategory } from "@/lib/grade-setup";
 import { type WeightedGradeResult } from "@/lib/weighted-grade";
-import { buildCategoryBreakdown, calculateCourseGrade, type CategoryBreakdown } from "@/lib/grade-engine";
+import {
+  buildCategoryBreakdown,
+  calculateCourseGrade,
+  gradeProgress,
+  type CategoryBreakdown,
+} from "@/lib/grade-engine";
 import { readFinalExamAssignmentId, solveFinalExam, type FinalExamResult } from "@/lib/final-exam-solver";
 import { assignmentShares, type AssignmentShare } from "@/lib/grade-share";
-import { letterForGrade } from "@/lib/letter-grade";
+import { letterForGrade, letterGrade } from "@/lib/letter-grade";
 
 export const dynamic = "force-dynamic";
 
@@ -100,6 +105,16 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
       ? buildCategoryBreakdown(choice.setup, assignments)
       : [];
 
+  // The earned grade alone reads like a failing grade early in the term, so a
+  // weighted class also reports how much is graded, the average on it, and the
+  // best grade still possible. The letter follows the average: letters are
+  // about how the student is doing, not how much of the course is done.
+  const progress =
+    choice.engine === "weighted" && grade.status === "calculated"
+      ? gradeProgress(choice.setup, assignments)
+      : null;
+  const cutoffs = setup?.cutoffs ?? {};
+
   // The cutoffs and the picked final both come from the saved setup, so a
   // points course with a confirmed setup can still get final exam planning.
   const finalExam = solveFinalExam({
@@ -123,8 +138,11 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     engine: choice.engine,
     // The saved setup's cutoffs are the one source of letters, even for a points
     // course, so the label always matches what the grade setup confirmed.
-    letter: letterForGrade(grade, setup?.cutoffs ?? {}),
+    letter: progress ? letterGrade(progress.average, cutoffs) : letterForGrade(grade, cutoffs),
     grade,
+    progress: progress
+      ? { graded: progress.graded, average: progress.average, best: progress.best, bestLetter: letterGrade(progress.best, cutoffs) }
+      : null,
     breakdown,
     finalExam,
     shares: assignmentShares(setup, assignments),

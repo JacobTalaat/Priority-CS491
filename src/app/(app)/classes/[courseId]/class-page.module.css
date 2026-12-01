@@ -71,6 +71,35 @@
   font-size: 14px;
 }
 
+.earnedOf {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.progress {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.progressBar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--divider);
+  overflow: hidden;
+  max-width: 420px;
+}
+
+.progressBar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.progressLine {
+  font-size: 15px;
+}
+
 .gradeLetter {
   font-size: clamp(28px, 4vw, 36px);
   font-weight: 700;

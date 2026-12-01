@@ -37,6 +37,26 @@ export function gradeSummary(grade: WeightedGradeResult): { headline: string; de
   };
 }
 
+// The context under an earned grade while part of the course is still to be
+// graded, e.g. "64% of the course graded so far", "Averaging 42.7% on graded
+// work (F)", "Best you can still finish with: 63.3% (D)". Null once
+// everything is graded, when the earned grade and the average are the same.
+export function progressSummary(
+  progress: { graded: number; average: number; best: number; bestLetter: string | null },
+  letter: string | null,
+): { graded: number; gradedLine: string; averageLine: string; bestLine: string } | null {
+  if (progress.graded >= 100) {
+    return null;
+  }
+  const withLetter = (text: string, mark: string | null) => (mark ? `${text} (${mark})` : text);
+  return {
+    graded: progress.graded,
+    gradedLine: `${formatPercent(progress.graded)} of the course graded so far`,
+    averageLine: withLetter(`Averaging ${formatPercent(progress.average)} on graded work`, letter),
+    bestLine: withLetter(`Best you can still finish with: ${formatPercent(progress.best)}`, progress.bestLetter),
+  };
+}
+
 // One category line in the breakdown, e.g. "81% · 81 of 100 points · 2 graded, 1 to go".
 // A null percentage means no graded points to divide by, but bonus points can
 // still have been earned there.

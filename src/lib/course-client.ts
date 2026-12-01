@@ -42,6 +42,10 @@ export type CourseGradeResponse = {
   engine: "weighted" | "points";
   letter: string | null;
   grade: WeightedGradeResult;
+  // Weighted classes only: the earned grade in context. graded is the share of
+  // the course graded so far (0-100), average the grade on that work, best the
+  // grade if everything left gets full marks.
+  progress?: { graded: number; average: number; best: number; bestLetter: string | null } | null;
   breakdown: CategoryBreakdown[];
   finalExam: FinalExamResult;
   shares: AssignmentShare[];

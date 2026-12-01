@@ -3,6 +3,9 @@ import Foundation
 // The grade shown on one row of the class list.
 enum CardGrade: Equatable {
     case calculated(percentage: Double, letter: String?, weightsConfirmed: Bool)
+    // A weighted class still being graded: earned out of 100, plus the average
+    // on graded work that the letter belongs to.
+    case earned(percentage: Double, average: Double, letter: String?)
     case noGrade
     case unsupported
     case unavailable
@@ -10,6 +13,9 @@ enum CardGrade: Equatable {
     static func from(_ response: ClassGradeResponse) -> CardGrade {
         switch response.grade {
         case .calculated(let percentage):
+            if let progress = response.progress, progress.graded < 100 {
+                return .earned(percentage: percentage, average: progress.average, letter: response.letter)
+            }
             return .calculated(percentage: percentage, letter: response.letter, weightsConfirmed: response.setupConfirmed)
         case .insufficientData:
             return .noGrade

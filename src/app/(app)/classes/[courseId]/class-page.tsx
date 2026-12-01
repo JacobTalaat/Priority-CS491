@@ -14,6 +14,7 @@ import {
   gradeSummary,
   scoreText,
   shareText,
+  progressSummary,
   weightedNote,
 } from "@/lib/class-page";
 import { describeFinalExamResult } from "@/lib/final-exam-solver";
@@ -196,6 +197,7 @@ function GradeOverview({
   const summary = gradeSummary(grade.grade);
   const weighted = grade.engine === "weighted";
   const calculated = grade.grade.status === "calculated";
+  const progress = calculated && grade.progress ? progressSummary(grade.progress, grade.letter) : null;
   return (
     <>
       <div className={styles.gradeBlock}>
@@ -207,10 +209,31 @@ function GradeOverview({
           ) : (
             <span className={styles.grade}>{summary.headline}</span>
           )}
-          {calculated && showGrades && grade.letter !== null ? (
+          {calculated && showGrades && progress ? (
+            <span className={styles.earnedOf}>earned of 100%</span>
+          ) : null}
+          {/* Mid-term the letter goes with the average, not the earned number. */}
+          {calculated && showGrades && !progress && grade.letter !== null ? (
             <span className={styles.gradeLetter}>{grade.letter}</span>
           ) : null}
         </p>
+        {showGrades && progress ? (
+          <div className={styles.progress}>
+            <div
+              className={styles.progressBar}
+              role="progressbar"
+              aria-label="Course graded so far"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress.graded}
+            >
+              <span style={{ width: `${progress.graded}%` }} />
+            </div>
+            <p className={styles.muted}>{progress.gradedLine}</p>
+            <p className={styles.progressLine}>{progress.averageLine}</p>
+            <p className={styles.progressLine}>{progress.bestLine}</p>
+          </div>
+        ) : null}
         {summary.detail ? <p className={styles.muted}>{summary.detail}</p> : null}
         <p className={styles.muted}>
           {weighted

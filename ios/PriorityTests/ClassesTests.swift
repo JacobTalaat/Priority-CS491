@@ -36,12 +36,13 @@ final class APIFake: APIRequesting {
 
 func gradeJSON(
     id: String = "c1", grade: String, letter: String = "null", confirmed: Bool = true,
-    engine: String = "weighted", breakdown: String = "[]", source: String = #""student""#
+    engine: String = "weighted", breakdown: String = "[]", source: String = #""student""#,
+    progress: String = "null"
 ) -> String {
     """
     {"course":{"id":"\(id)","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},
      "setupConfirmed":\(confirmed),"setupSource":\(source),"engine":"\(engine)","letter":\(letter),"grade":\(grade),
-     "breakdown":\(breakdown),"finalExam":{"status":"no-final"},"shares":[]}
+     "breakdown":\(breakdown),"progress":\(progress),"finalExam":{"status":"no-final"},"shares":[]}
     """
 }
 
@@ -65,6 +66,21 @@ final class ClassesModelTests: XCTestCase {
         XCTAssertEqual(courses.map(\.id), ["c1", "c2"])
         XCTAssertEqual(model.grades["c1"], .calculated(percentage: 91.26, letter: "A-", weightsConfirmed: true))
         XCTAssertEqual(model.grades["c2"], .unsupported)
+    }
+
+    func testAClassStillBeingGradedShowsEarnedWithTheAverage() async {
+        let api = APIFake()
+        api.set(listKey, twoClasses)
+        api.set("GET api/courses/c1/grade", gradeJSON(
+            grade: #"{"status":"calculated","percentage":27.32}"#, letter: #""F""#,
+            progress: #"{"graded":64,"average":42.6875,"best":63.32,"bestLetter":"D"}"#))
+        api.set("GET api/courses/c2/grade", gradeJSON(
+            id: "c2", grade: #"{"status":"calculated","percentage":88}"#, letter: #""B+""#,
+            progress: #"{"graded":100,"average":88,"best":88,"bestLetter":"B+"}"#))
+        let model = ClassesModel(api: api)
+        await model.load()
+        XCTAssertEqual(model.grades["c1"], .earned(percentage: 27.32, average: 42.6875, letter: "F"))
+        XCTAssertEqual(model.grades["c2"], .calculated(percentage: 88, letter: "B+", weightsConfirmed: true))
     }
 
     func testOneFailedGradeOnlyMarksItsOwnRow() async {
@@ -168,6 +184,20 @@ final class ClassFormatTests: XCTestCase {
     ) -> ClassGradeResponse.Category {
         .init(category: "Homework", weight: 40, percentage: percentage, pointsEarned: earned,
               pointsPossible: possible, gradedCount: graded, ungradedCount: ungraded, extraCredit: nil)
+    }
+
+    // The sentences in progressSummary in src/lib/class-page.ts.
+    func testProgressLines() {
+        let progress = ClassGradeResponse.Progress(graded: 64, average: 42.6875, best: 63.32, bestLetter: "D")
+        XCTAssertEqual(ClassFormat.progressLines(progress, letter: "F"), .init(
+            graded: 64,
+            gradedLine: "64% of the course graded so far",
+            averageLine: "Averaging 42.7% on graded work (F)",
+            bestLine: "Best you can still finish with: 63.3% (D)"))
+        let noScale = ClassGradeResponse.Progress(graded: 50, average: 90, best: 95, bestLetter: nil)
+        XCTAssertEqual(ClassFormat.progressLines(noScale, letter: nil)?.averageLine, "Averaging 90% on graded work")
+        XCTAssertNil(ClassFormat.progressLines(.init(graded: 100, average: 88, best: 88, bestLetter: "B"), letter: "B"))
+        XCTAssertNil(ClassFormat.progressLines(nil, letter: "B"))
     }
 
     // The sentences in src/lib/class-page.ts.

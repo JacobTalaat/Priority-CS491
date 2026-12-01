@@ -43,8 +43,20 @@ struct ClassGradeResponse: Decodable, Equatable {
     // "student", "canvas", or "syllabus"; missing on an older server.
     let setupSource: String?
     let engine: String
+    // Weighted classes only: the earned grade in context. graded is the share of
+    // the course graded so far (0-100), average the grade on that work, best the
+    // grade if everything left gets full marks. Missing on points classes and
+    // older servers.
+    struct Progress: Decodable, Equatable {
+        let graded: Double
+        let average: Double
+        let best: Double
+        let bestLetter: String?
+    }
+
     let letter: String?
     let grade: ClassGrade
+    var progress: Progress? = nil
     let breakdown: [Category]
 
     static func parse(_ data: Data) -> ClassGradeResponse? {
@@ -116,6 +128,30 @@ enum ClassFormat {
         default:
             return "Weighted by the grade setup you confirmed."
         }
+    }
+
+    // The lines under an earned grade while part of the course is still to be
+    // graded, worded as the website words them. Nil once everything is graded.
+    struct ProgressLines: Equatable {
+        let graded: Double
+        let gradedLine: String
+        let averageLine: String
+        let bestLine: String
+    }
+
+    static func progressLines(_ progress: ClassGradeResponse.Progress?, letter: String?) -> ProgressLines? {
+        guard let progress, progress.graded < 100 else {
+            return nil
+        }
+        func withLetter(_ text: String, _ mark: String?) -> String {
+            mark.map { "\(text) (\($0))" } ?? text
+        }
+        return ProgressLines(
+            graded: progress.graded,
+            gradedLine: "\(percent(progress.graded)) of the course graded so far",
+            averageLine: withLetter("Averaging \(percent(progress.average)) on graded work", letter),
+            bestLine: withLetter("Best you can still finish with: \(percent(progress.best))", progress.bestLetter)
+        )
     }
 
     static func unsupportedDetail(_ reason: String?) -> String {

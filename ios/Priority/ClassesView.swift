@@ -120,6 +120,15 @@ private struct ClassRow: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(Theme.foreground)
             }
+        case .earned(let percentage, let average, let letter):
+            VStack(alignment: .trailing, spacing: 0) {
+                Text("\(ClassFormat.percent(percentage)) earned")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Theme.foreground)
+                Text("Avg \(ClassFormat.percent(average))\(letter.map { " (\($0))" } ?? "")")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Theme.secondary)
+            }
         case .noGrade:
             muted("No grade yet")
         case .unsupported:

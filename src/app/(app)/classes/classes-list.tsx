@@ -23,7 +23,15 @@ type LoadState =
   | { status: "ready"; data: ImportedCoursesResponse };
 
 type CardGrade =
-  | { status: "calculated"; percentage: number; letter: string | null; setupConfirmed: boolean }
+  | {
+      status: "calculated";
+      percentage: number;
+      letter: string | null;
+      setupConfirmed: boolean;
+      // Set while part of a weighted class is still to be graded: the average on
+      // what's graded, which the letter belongs to.
+      average?: number;
+    }
   | { status: "loading" }
   | { status: "no-grade" }
   | { status: "unsupported" }
@@ -36,6 +44,7 @@ function cardGradeFromResponse(grade: CourseGradeResponse): CardGrade {
       percentage: grade.grade.percentage,
       letter: grade.letter,
       setupConfirmed: grade.setupConfirmed,
+      ...(grade.progress && grade.progress.graded < 100 ? { average: grade.progress.average } : {}),
     };
   }
   // The class page wordings for the same grade states: nothing graded yet, or a
@@ -229,6 +238,21 @@ function GradeContent({ grade, showGrades }: { grade: CardGrade | undefined; sho
   }
   if (grade.status === "unsupported") {
     return <span className={styles.gradeMuted}>Can’t work out a grade</span>;
+  }
+  if (grade.average !== undefined) {
+    // Earned out of the whole course, with the letter next to the average it
+    // belongs to, so an early-term number doesn't read as a failing grade.
+    return (
+      <>
+        <span className={styles.gradeValues}>
+          <span className={styles.gradePercent}>{formatPercent(grade.percentage)} earned</span>
+        </span>
+        <span className={styles.gradeMuted}>
+          Averaging {formatPercent(grade.average)}
+          {grade.letter !== null ? ` (${grade.letter})` : ""} on graded work
+        </span>
+      </>
+    );
   }
   return (
     <>
