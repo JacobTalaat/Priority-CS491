@@ -4,9 +4,10 @@
 
 export type CanvasGroup = { name: string; groupWeight: number | null };
 
-export type WeightedCategory = { name: string; weight: string };
+// extraCredit: a bonus on top of the 100, left out of the total.
+export type WeightedCategory = { name: string; weight: string; extraCredit?: boolean };
 
-export type SuggestedCategory = { name: string; weight: number | null };
+export type SuggestedCategory = { name: string; weight: number | null; extraCredit?: boolean };
 
 export type CanvasAssignment = { id: string; groupName: string | null };
 
@@ -78,6 +79,7 @@ export function resolveWeightPrecedence(input: WeightPrecedenceInput): WeightPre
         ? suggestedCategories.map((suggested) => ({
             name: suggested.name,
             weight: suggested.weight === null ? "" : String(suggested.weight),
+            ...(suggested.extraCredit === true ? { extraCredit: true } : {}),
           }))
         : current.categories;
     const exactNameBySuggestedName = new Map<string, string>();

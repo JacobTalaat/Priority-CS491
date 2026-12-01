@@ -1,4 +1,4 @@
-import type { GradeSetupPayload } from "@/lib/grade-setup";
+import { isExtraCredit, type GradeSetupPayload } from "@/lib/grade-setup";
 import { calculatePointsGrade } from "@/lib/points-grade";
 import {
   calculateWeightedGrade,
@@ -19,12 +19,16 @@ export type CategoryBreakdown = {
   pointsPossible: number;
   gradedCount: number;
   ungradedCount: number;
+  // A bonus on top of the 100; only present when true.
+  extraCredit?: true;
 };
 
 // A weighted grade needs at least one category with a real weight; a setup
 // whose weights are all zero or unusable can only fall back to points.
 export function hasUsableCategoryWeights(setup: GradeSetupPayload): boolean {
-  return setup.categories.some((category) => Number.isFinite(category.weight) && category.weight > 0);
+  return setup.categories.some(
+    (category) => !isExtraCredit(category) && Number.isFinite(category.weight) && category.weight > 0,
+  );
 }
 
 // No confirmed setup, or one whose categories carry no usable weight, means
@@ -111,6 +115,7 @@ export function buildCategoryBreakdown(
       pointsPossible,
       gradedCount,
       ungradedCount,
+      ...(isExtraCredit(category) ? { extraCredit: true as const } : {}),
     };
   });
 }

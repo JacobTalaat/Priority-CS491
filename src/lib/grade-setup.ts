@@ -1,7 +1,16 @@
 export type GradeSetupCategory = {
   name: string;
   weight: number;
+  // A bonus on top of the 100: its weight is the most it can add ("up to 5%
+  // extra credit"), it is left out of the must-total-100 check, and a grade can
+  // pass 100 with it. Only present when true, so ordinary categories stay
+  // { name, weight }.
+  extraCredit?: true;
 };
+
+export function isExtraCredit(category: { extraCredit?: boolean }): boolean {
+  return category.extraCredit === true;
+}
 
 export type GradeSetupAssignmentMapping = {
   assignmentId: string;
@@ -155,7 +164,8 @@ export function parseGradeSetup(value: unknown): GradeSetupParseResult {
       !isRecord(category) ||
       typeof category.name !== "string" ||
       category.name.trim().length === 0 ||
-      !isPercentage(category.weight)
+      !isPercentage(category.weight) ||
+      (category.extraCredit !== undefined && typeof category.extraCredit !== "boolean")
     ) {
       return { ok: false, error: "Each category needs a name and a weight from 0 to 100." };
     }
@@ -165,13 +175,19 @@ export function parseGradeSetup(value: unknown): GradeSetupParseResult {
       return { ok: false, error: "Category names must be unique." };
     }
     categoryNameByNormalizedName.set(normalizedName, name);
-    categories.push({ name, weight: category.weight });
+    categories.push(category.extraCredit === true ? { name, weight: category.weight, extraCredit: true } : { name, weight: category.weight });
+  }
+  if (categories.every(isExtraCredit)) {
+    return { ok: false, error: "Add at least one category that isn't extra credit." };
   }
 
   if (!isPercentage(value.finalExamWeight)) {
     return { ok: false, error: "The final exam weight must be from 0 to 100." };
   }
-  const totalWeight = categories.reduce((total, category) => total + category.weight, value.finalExamWeight);
+  // Extra credit sits on top of the 100, so it isn't part of the total.
+  const totalWeight = categories
+    .filter((category) => !isExtraCredit(category))
+    .reduce((total, category) => total + category.weight, value.finalExamWeight);
   if (Math.abs(totalWeight - 100) > 0.001) {
     return { ok: false, error: "Category weights and the final exam weight must add up to 100." };
   }

@@ -1,4 +1,4 @@
-import type { GradeSetupPayload } from "@/lib/grade-setup";
+import { isExtraCredit, type GradeSetupPayload } from "@/lib/grade-setup";
 
 export type GradeAssignment = { id: string; pointsPossible: number; grade: { score: number | null } | null };
 
@@ -62,6 +62,7 @@ export function calculateWeightedGrade(
 
   let weightedPercentage = 0;
   let totalWeight = 0;
+  let bonus = 0;
 
   for (const [name, totals] of totalsByCategory) {
     const category = categoriesByName.get(name);
@@ -69,15 +70,22 @@ export function calculateWeightedGrade(
       continue;
     }
     const categoryPercentage = (totals.earned / totals.possible) * 100;
+    if (isExtraCredit(category)) {
+      // Added on top, not scaled with the graded categories: full marks in a
+      // 5% extra credit category add 5 points to the grade, half marks 2.5.
+      bonus += (categoryPercentage / 100) * category.weight;
+      continue;
+    }
     weightedPercentage += categoryPercentage * category.weight;
     totalWeight += category.weight;
   }
 
+  // Extra credit alone is no grade: there is nothing for it to sit on top of.
   if (totalWeight === 0) {
     return { status: "insufficient-data" };
   }
 
-  const percentage = weightedPercentage / totalWeight;
+  const percentage = weightedPercentage / totalWeight + bonus;
   if (!Number.isFinite(percentage)) {
     return { status: "unsupported", reason: "non-finite-result" };
   }

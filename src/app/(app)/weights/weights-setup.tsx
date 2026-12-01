@@ -24,7 +24,8 @@ import { browserPermission, readPromptDismissed, shouldOfferNotifications } from
 import { findBrowserSubscription } from "@/lib/push-subscribe";
 import styles from "./weights.module.css";
 
-type CategoryField = { name: string; weight: string };
+// extraCredit: a bonus on top of the 100 ("up to 5% extra credit"), left out of the total.
+type CategoryField = { name: string; weight: string; extraCredit?: boolean };
 export type FormState = {
   categories: CategoryField[];
   assignmentMappings: Record<string, string>;
@@ -73,6 +74,7 @@ function formForCourse(course: GradeSetupCourse): FormState {
       categories: saved.categories.map((category) => ({
         name: category.name,
         weight: String(category.weight),
+        ...(category.extraCredit === true ? { extraCredit: true } : {}),
       })),
       assignmentMappings: Object.fromEntries(
         saved.assignmentMappings.map((mapping) => [mapping.assignmentId, mapping.category]),
@@ -252,7 +254,14 @@ export function confirmProblems(form: FormState, assignments: { id: string }[]):
   const categories = form.categories.map((category) => ({
     name: category.name.trim(),
     weight: numberValue(category.weight),
+    extraCredit: category.extraCredit === true,
   }));
+  if (
+    categories.length > 0 &&
+    categories.every((category) => category.extraCredit)
+  ) {
+    problems.push("Add at least one category that isn't extra credit.");
+  }
   if (
     categories.some(
       (category) =>
@@ -278,8 +287,9 @@ export function confirmProblems(form: FormState, assignments: { id: string }[]):
   ) {
     problems.push(FINAL_NOT_ON_CANVAS_MESSAGE);
   }
+  // Extra credit is on top of the 100, so it isn't part of the total.
   const total = categories.reduce(
-    (sum, category) => sum + (Number.isFinite(category.weight) ? category.weight : 0),
+    (sum, category) => sum + (!category.extraCredit && Number.isFinite(category.weight) ? category.weight : 0),
     Number.isFinite(finalExamWeight) ? finalExamWeight : 0,
   );
   if (!isCompleteTotal(total)) {
@@ -391,7 +401,7 @@ export function WeightsSetup({
     () =>
       form.categories.reduce((sum, category) => {
         const weight = numberValue(category.weight);
-        return sum + (Number.isFinite(weight) ? weight : 0);
+        return sum + (!category.extraCredit && Number.isFinite(weight) ? weight : 0);
       }, numberValue(form.finalExamWeight) || 0),
     [form.categories, form.finalExamWeight],
   );
@@ -494,7 +504,7 @@ export function WeightsSetup({
     setMessage({ tone: "success", text: syllabusReadMessage(read.canvasKept) });
   }
 
-  function updateCategory(index: number, field: keyof CategoryField, value: string) {
+  function updateCategory(index: number, field: "name" | "weight", value: string) {
     setForm((current) => {
       const categories = current.categories.map((category, categoryIndex) =>
         categoryIndex === index ? { ...category, [field]: value } : category,
@@ -532,10 +542,11 @@ export function WeightsSetup({
       setMessage({ tone: "error", text: problems[0] });
       return null;
     }
-    const categories = form.categories.map((category) => ({
-      name: category.name.trim(),
-      weight: numberValue(category.weight),
-    }));
+    const categories = form.categories.map((category) =>
+      category.extraCredit === true
+        ? { name: category.name.trim(), weight: numberValue(category.weight), extraCredit: true as const }
+        : { name: category.name.trim(), weight: numberValue(category.weight) },
+    );
     const finalExamWeight = numberValue(form.finalExamWeight);
     const assignmentMappings = selectedCourse.assignments.map((assignment) => ({
       assignmentId: assignment.id,
@@ -713,7 +724,8 @@ export function WeightsSetup({
                   {selectedCourse.gradeSetup ? "Edit confirmed setup" : "Set up weights manually"}
                 </h2>
                 <p className={styles.description}>
-                  Add every assignment to a category. Category weights and the final exam must total 100%.
+                  Add every assignment to a category. Category weights and the final exam must total 100%. Mark a category as
+                  extra credit to add it on top of the 100, for example 5% for bonus activities.
                 </p>
               </div>
 
@@ -737,6 +749,23 @@ export function WeightsSetup({
                       onChange={(event) => updateCategory(index, "weight", event.target.value)}
                       required
                     />
+                    <label className={styles.extraCreditToggle}>
+                      <input
+                        type="checkbox"
+                        checked={category.extraCredit === true}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setForm((current) => ({
+                            ...current,
+                            categories: current.categories.map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, extraCredit: checked } : item,
+                            ),
+                          }));
+                          setMessage(null);
+                        }}
+                      />
+                      Extra credit
+                    </label>
                     <Button
                       type="button"
                       variant="ghost"
@@ -1058,7 +1087,7 @@ function ConfirmedSummary({
         {saved.categories.map((category) => (
           <li key={category.name}>
             <span>{category.name}</span>
-            <span>{category.weight}%</span>
+            <span>{category.extraCredit === true ? `+${category.weight}% extra credit` : `${category.weight}%`}</span>
           </li>
         ))}
         {saved.finalExamWeight > 0 ? (

@@ -229,6 +229,22 @@ describe("buildSyllabusSetup", () => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }))).toBeNull();
   });
 
+  it("applies a syllabus with extra credit on top of the 100", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Homework", weight: 30 },
+            { name: "Quizzes", weight: 20 },
+            { name: "Exams", weight: 50 },
+            { name: "In-class activities", weight: 5, extraCredit: true },
+          ],
+        }),
+      }),
+    );
+    expect(built!.categories).toContainEqual({ name: "In-class activities", weight: 5, extraCredit: true });
+  });
+
   it("gives up when a Canvas group drops scores", () => {
     expect(buildSyllabusSetup(input({ groups: [{ name: "Assignments", hasDropRules: true }] }))).toBeNull();
   });

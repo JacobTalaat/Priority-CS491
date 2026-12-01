@@ -160,7 +160,11 @@ export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload
     classDetails.gradingNotes = suggestions.unsupportedRules.join("\n");
   }
   const candidate = {
-    categories: suggestions.categories.map((category) => ({ name: category.name.trim(), weight: category.weight })),
+    categories: suggestions.categories.map((category) =>
+      category.extraCredit === true
+        ? { name: category.name.trim(), weight: category.weight, extraCredit: true as const }
+        : { name: category.name.trim(), weight: category.weight },
+    ),
     assignmentMappings,
     finalExamWeight: 0,
     cutoffs: suggestions.cutoffs,

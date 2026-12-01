@@ -230,7 +230,11 @@ function GradeOverview({
               title={category.category}
               // The weight ("60% of grade") is setup, not a grade figure, so it stays.
               meta={showGrades ? categoryLine(category) : "Grade hidden"}
-              trailing={`${formatPercent(category.weight)} of grade`}
+              trailing={
+                category.extraCredit === true
+                  ? `Up to +${formatPercent(category.weight)} extra credit`
+                  : `${formatPercent(category.weight)} of grade`
+              }
             />
           ))}
         </List>

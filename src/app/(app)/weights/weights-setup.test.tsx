@@ -396,6 +396,24 @@ describe("confirmProblems", () => {
     expect(confirmProblems(valid(), assignments)).toEqual([]);
   });
 
+  it("leaves extra credit out of the total", () => {
+    expect(
+      confirmProblems(
+        { ...valid(), categories: [{ name: "Homework", weight: "80" }, { name: "Bonus", weight: "5", extraCredit: true }] },
+        assignments,
+      ),
+    ).toEqual([]);
+  });
+
+  it("needs a category that isn't extra credit", () => {
+    expect(
+      confirmProblems(
+        { ...valid(), categories: [{ name: "Homework", weight: "80", extraCredit: true }], assignmentMappings: { a1: "Homework", a2: "Homework" } },
+        assignments,
+      ),
+    ).toContain("Add at least one category that isn't extra credit.");
+  });
+
   it("explains a total that isn't 100", () => {
     expect(confirmProblems({ ...valid(), finalExamWeight: "15" }, assignments)).toEqual([
       "Weights add up to 95%. They need to total 100%.",
