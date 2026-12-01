@@ -45,6 +45,7 @@ function gradeResponse(overrides: Partial<CourseGradeResponse> = {}): CourseGrad
     grade: { status: "calculated", percentage: 91.4 },
     breakdown: [],
     finalExam: { status: "no-final" },
+    remainingWork: { status: "no-remaining" },
     shares: [],
     ...overrides,
   };

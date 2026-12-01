@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
-import { parseSavedSetup, withFinalExamCategory } from "@/lib/grade-setup";
+import { loadCourseGradeContext } from "@/lib/course-grade-context";
 import { type WeightedGradeResult } from "@/lib/weighted-grade";
 import {
   buildCategoryBreakdown,
@@ -10,6 +9,7 @@ import {
   type CategoryBreakdown,
 } from "@/lib/grade-engine";
 import { readFinalExamAssignmentId, solveFinalExam, type FinalExamResult } from "@/lib/final-exam-solver";
+import { solveRemainingWork, type RemainingWorkResult } from "@/lib/remaining-work-solver";
 import { assignmentShares, type AssignmentShare } from "@/lib/grade-share";
 import { letterForGrade, letterGrade, letterTier, type LetterTier } from "@/lib/letter-grade";
 
@@ -41,15 +41,9 @@ type GradeResponse = {
   } | null;
   breakdown: CategoryBreakdown[];
   finalExam: FinalExamResult;
+  remainingWork: RemainingWorkResult;
   shares: AssignmentShare[];
 };
-
-function setupSourceOf(source: string | undefined): GradeResponse["setupSource"] {
-  if (source === undefined) {
-    return null;
-  }
-  return source === "canvas" || source === "syllabus" ? source : "student";
-}
 
 export async function GET(request: Request, context: RouteContext): Promise<NextResponse<GradeResponse | { error: string }>> {
   const user = await getUserFromRequest(request);
@@ -58,50 +52,11 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
   }
 
   const { courseId } = await context.params;
-  const course = await prisma.course.findFirst({
-    where: { id: courseId, userId: user.id, isCurrent: true },
-    select: {
-      id: true,
-      name: true,
-      courseCode: true,
-      term: true,
-      gradeSetup: {
-        select: {
-          categories: true,
-          assignmentMappings: true,
-          finalExamWeight: true,
-          cutoffs: true,
-          classDetails: true,
-          unsupportedRules: true,
-          confirmedAt: true,
-          source: true,
-        },
-      },
-      assignments: {
-        select: {
-          id: true,
-          pointsPossible: true,
-          grade: { select: { score: true } },
-        },
-        orderBy: [{ title: "asc" }, { id: "asc" }],
-      },
-    },
-  });
-  if (!course) {
+  const loaded = await loadCourseGradeContext(user.id, courseId);
+  if (!loaded) {
     return NextResponse.json({ error: "Current course not found." }, { status: 404 });
   }
-
-  const savedSetup = parseSavedSetup(course.gradeSetup);
-  // Normalize before choosing the engine so a final exam weight parked outside the
-  // categories grades as its own category instead of inside the final's mapped one.
-  // The solver and the shares read the same normalized setup, so they agree with
-  // the grade instead of treating the counted final as not counted.
-  const setup = savedSetup ? withFinalExamCategory(savedSetup) : null;
-  const assignments = course.assignments.map((assignment) => ({
-    id: assignment.id,
-    pointsPossible: assignment.pointsPossible,
-    grade: assignment.grade,
-  }));
+  const { setup, assignments } = loaded;
 
   // The headline grade is the average on graded work, the same number Canvas
   // shows; what's earned out of the whole course comes alongside in progress.
@@ -135,15 +90,20 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
     unsupportedRules: setup?.unsupportedRules ?? [],
   });
 
+  // The average needed on everything left is answered by the same normalized
+  // setup and the same engine, so it can never disagree with the grade above.
+  const remainingWork = solveRemainingWork({
+    choice,
+    assignments,
+    cutoffs: setup?.cutoffs ?? {},
+    finalExamWeight: setup?.finalExamWeight ?? 0,
+    unsupportedRules: setup?.unsupportedRules ?? [],
+  });
+
   return NextResponse.json({
-    course: {
-      id: course.id,
-      name: course.name,
-      courseCode: course.courseCode,
-      term: course.term,
-    },
-    setupConfirmed: course.gradeSetup !== null,
-    setupSource: setupSourceOf(course.gradeSetup?.source),
+    course: loaded.course,
+    setupConfirmed: loaded.setupConfirmed,
+    setupSource: loaded.setupSource,
     engine: choice.engine,
     // The saved setup's cutoffs are the one source of letters, even for a points
     // course, so the label always matches what the grade setup confirmed.
@@ -162,6 +122,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Next
       : null,
     breakdown,
     finalExam,
+    remainingWork,
     shares: assignmentShares(setup, assignments),
   });
 }

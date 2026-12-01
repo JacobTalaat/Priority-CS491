@@ -2,7 +2,15 @@ import type { WeightedGradeResult } from "./weighted-grade";
 
 // Grades are floating-point sums, so a comparison to the exact boundary value
 // allows the same drift the rest of the grade math does.
-const CUTOFF_TOLERANCE = 1e-9;
+export const CUTOFF_TOLERANCE = 1e-9;
+
+// The one cutoff comparison the letter scale uses: an exact boundary counts as
+// reached, and so does a hair of floating-point drift below it, so every
+// consumer asking "does this percentage reach this cutoff?" asks the same way
+// the letter does.
+export function cutoffReached(percentage: number, cutoff: number): boolean {
+  return cutoff <= percentage + CUTOFF_TOLERANCE;
+}
 
 // The letter a calculated grade earns: the label of the highest saved cutoff the
 // percentage reaches. An exact cutoff counts as reached. When every cutoff sits
@@ -22,7 +30,7 @@ export function letterGrade(percentage: number, cutoffs: Record<string, number>)
   // Equal cutoffs under different labels resolve by label, so the answer never
   // depends on the order the setup happened to store them in.
   entries.sort(([labelA, a], [labelB, b]) => b - a || (labelA < labelB ? -1 : labelA > labelB ? 1 : 0));
-  const reached = entries.find(([, cutoff]) => cutoff <= percentage + CUTOFF_TOLERANCE);
+  const reached = entries.find(([, cutoff]) => cutoffReached(percentage, cutoff));
   return reached ? reached[0] : null;
 }
 

@@ -1553,6 +1553,66 @@ curl -i -X DELETE "http://localhost:3000/api/courses/course-id/grades?assignment
 }
 ```
 
+### `GET /api/courses/finals`
+
+Returns the authenticated student's current courses whose term ends within the next two weeks, one row per class, so a client can show what the student needs on each picked final exam. The window is New York calendar days: a course is included when its `termEndsAt` falls on a New York calendar day from today through 14 days ahead, inclusive, with the window's boundaries at New York midnight, so neither daylight-saving changeover can move a boundary an hour off. A course without a `termEndsAt` is never included. Rows are sorted by term end, then name.
+
+Each row's `finalExam` is answered by the same final-exam solver the grade route uses, on the same normalized grade setup (a picked final's weight folded into its own category), so a figure here is always one the class page would show; the route does no grade math of its own. The `finalExam` shape is the one documented under `GET /api/courses/[courseId]/grade`. A course whose weighted categories include one with weight but no assignment with points mapped into it reports it in `missingCategories` (in setup order), since any figure can move once that category's work is counted.
+
+- **Method**: `GET`
+- **Path**: `/api/courses/finals`
+
+**Request**
+
+No body. Send an `Authorization` header with the Priority bearer token.
+
+```bash
+curl -i http://localhost:3000/api/courses/finals \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — the courses in the term window with their final-exam answers. This example reads Homework at 80% (worth 40% of the course) with the final worth the other 60%: an A needs 96.67 of the final's 100 points (96.7%), a B exactly 80 (80%):
+
+```json
+{
+  "finals": [
+    {
+      "courseId": "course-id",
+      "name": "Algorithms",
+      "termEndsAt": "2026-12-18T05:00:00.000Z",
+      "finalExam": {
+        "status": "solved",
+        "results": [
+          { "letter": "A", "status": "needed", "score": 96.67, "percent": 96.7 },
+          { "letter": "B", "status": "needed", "score": 80, "percent": 80 }
+        ],
+        "otherWorkPending": false
+      },
+      "missingCategories": []
+    },
+    {
+      "courseId": "course-id-2",
+      "name": "Networks",
+      "termEndsAt": "2026-12-21T05:00:00.000Z",
+      "finalExam": { "status": "no-final" },
+      "missingCategories": ["Final"]
+    }
+  ]
+}
+```
+
+`finalExam.status` is `no-final` when the grade setup picked no valid final assignment, `final-not-gradable` when the picked assignment has no gradable points, `already-graded` when the final already has a real score, `unsupported` when the saved setup carries a rule the engines cannot express, `final-not-counted` when the grade engine would ignore the final's score, or `solved` with the per-letter `results` and `otherWorkPending` as documented under `GET /api/courses/[courseId]/grade`.
+
+`401` — no valid app session:
+
+```json
+{
+  "error": "Unauthorized"
+}
+```
+
 ### `GET /api/courses/grade-setups`
 
 Returns the authenticated student's current courses, their Canvas assignment-group weights and assignments, and any saved confirmed grade setup. Courses are included whether or not the Canvas token is currently connected. A saved setup's `source` says where it came from: `"canvas"` means the sync confirmed the professor's Canvas weights automatically, `"syllabus"` means the sync confirmed weights it read from the syllabus the professor posted on Canvas, and `"student"` means the student confirmed it by hand on the Weights page.
@@ -1809,6 +1869,12 @@ The response also carries `finalExam`: the score the student needs on the final 
 
 The needed score assumes every other ungraded assignment keeps counting the way the engine counts it today: ungraded work is left out of the grade, so the rest of the current average holds as-is. If more ungraded work is graded later, the real grade can land lower or higher than predicted, so `secured` and `out-of-reach` are only certain when nothing else is still to be graded. `otherWorkPending` on a `solved` result is `true` when other counted work has no grade yet; the student-facing sentences then say the answer holds "if your other grades stay where they are".
 
+The response also carries `remainingWork`: the average the student needs on everything still ungraded to finish with each letter grade. The remaining work is every assignment with no finite score, not excused, with positive finite points possible, counted by the engine (`countsTowardGrade`: points, or a mapping to a category with weight), and not extra credit — an assignment mapped to an extra credit category is optional and sits on top of the grade, so it is left ungraded and out of the question, and a points course sees no setup, so it has no extra credit to leave out. The solver applies one fraction of every remaining assignment's points possible (the same average on everything left), asks the same grade engine, and bisects that fraction per letter among the A, B, C, and D cutoff families, each using its plain cutoff when the setup has one, otherwise the lowest cutoff in its family (for example `B-` when only `B+` and `B-` are set), named by that label — the same cutoff logic the final exam tool uses. The reported `percent` is rounded up at one decimal, stepped back while the lower figure still reaches the cutoff, and never above 100, under the same cutoff comparison the letter scale uses, so a student aiming at exactly the reported average cannot fall short and always sees a letter. Overdue work with no grade yet counts as remaining, so "remaining" always means "ungraded".
+
+A weighted category with weight but no mapped assignment of positive finite points (nothing counted there yet, like a final exam no assignment is mapped into) would be silently renormalized away by the engines, so the solver stands in for it with one synthetic 100-point assignment scored at the same average, mapped into its category in an in-memory copy of the setup — nothing is saved, and the grade, `finalExam`, `shares`, and what-if answers never see it. A category whose mapped gradable assignments are all excused is not stood in for (its weight really drops), an extra credit category never is, and a points course never gains one. When the synthetic categories are the only remaining work, the status is still `solved`, with `count` `0`. For example, with Homework 60 (one 100/100 graded, one ungraded 100-point) and Final 40 with nothing mapped, the honest grade is `60*(100+100p)/200 + 40p`, so an A at 90 needs an 85.8% average — not the 80% the silent renormalization would suggest — and `missingCategories` is `["Final"]`.
+
+`remainingWork.status` is `solved` with one result per letter family the cutoffs define, `no-remaining` when every counted assignment already has a grade and no category is missing (an excused assignment is owed nothing, so it never counts as remaining), `no-cutoffs` when the setup defines no cutoff in any of the four families, `unsupported` when no number may be reported — `reason: "unsupported-rule"` when the saved setup carries a rule the engines cannot express, in a weighted or a points course alike, or `reason: "unassigned-weight"` when `finalExamWeight` is still above 0 after normalizing, meaning part of the grade's weight is assigned to no assignment and the engine never sees it — or `no-answer` when the grade math itself refuses (a stored grade below zero, or a result that is not a usable number). On a `solved` result, an entry is `needed` with `percent`, `secured` when even a 0 average on everything left reaches the cutoff, `out-of-reach` with `best`, the grade a perfect average brings, or `unknown` when the sampled grade from a 0 to a perfect average ever falls instead of rising — the rise is checked across a small sample, never assumed, since bisection is only sound on a rising curve. `count` is how many real ungraded assignments the average applies to, and `singleTitle` names the only one when exactly one is left (`null` otherwise), so a client never shows a count for a single assignment. `missingCategories` names, in setup order, the regular weighted categories the synthetics stand in for, so a client can say they are counted at the same average; it is empty for a points course and whenever every weighted category has counted work.
+
 The `shares` array says how much each assignment is worth toward the final grade, one `{ assignmentId, share, category }` entry per assignment in the same order as the course's assignments. In a weighted course, a share is the assignment's points possible over the total points possible of every assignment mapped to its category (graded or not) times the category's weight, and `category` names the category it was mapped to. In a points course, a share is the assignment's points possible over the course's total points times 100, and `category` is always `null`. `null` means the assignment sits outside the grading math entirely — unmapped in a weighted course, or mapped to a category that carries no weight — while `0` means it is inside the math but carries no points, so it cannot move the grade. Shares depend on no grades, so they come back even when `grade.status` is `insufficient-data` — but when `grade.status` is `unsupported`, every share is `null` (with the mapped `category` kept where the setup knows it): a rule like a drop or a curve reshuffles the slice each assignment would carry, so any figure would be wrong. When a picked final exam's weight lives outside the categories, the route folds that weight into the final's own category before computing shares, so the final carries the slice the syllabus gave it. If the setup holds a weight outside the categories with no final exam picked and mapped, that weight belongs to no assignment, so every share is `null`: any number would be wrong about the final.
 
 For a weighted course, `grade.percentage` is the average on graded work: a category with nothing graded yet is left out, the same as Canvas's grade with "Calculate based only on graded assignments" on.
@@ -1875,6 +1941,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     }
   ],
   "finalExam": { "status": "no-final" },
+  "remainingWork": { "status": "no-remaining" },
   "shares": [
     { "assignmentId": "hw-1", "share": 20, "category": "Homework" },
     { "assignmentId": "hw-2", "share": 20, "category": "Homework" },
@@ -1900,6 +1967,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   "grade": { "status": "calculated", "percentage": 75 },
   "breakdown": [],
   "finalExam": { "status": "no-final" },
+  "remainingWork": { "status": "no-remaining" },
   "shares": [
     { "assignmentId": "hw-1", "share": 25, "category": null },
     { "assignmentId": "proj-1", "share": 75, "category": null }
@@ -1934,6 +2002,16 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     }
   ],
   "finalExam": { "status": "no-final" },
+  "remainingWork": {
+    "status": "solved",
+    "results": [
+      { "letter": "A", "status": "needed", "percent": 90 },
+      { "letter": "B", "status": "needed", "percent": 80 }
+    ],
+    "count": 1,
+    "singleTitle": "Homework 1",
+    "missingCategories": []
+  },
   "shares": [{ "assignmentId": "hw-1", "share": 40, "category": "Homework" }]
 }
 ```
@@ -1974,6 +2052,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     }
   ],
   "finalExam": { "status": "no-final" },
+  "remainingWork": { "status": "no-remaining" },
   "shares": [
     { "assignmentId": "hw-1", "share": 20, "category": "Homework" },
     { "assignmentId": "exam-1", "share": 60, "category": "Exams" }
@@ -1998,6 +2077,7 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
   "grade": { "status": "unsupported", "reason": "negative-score" },
   "breakdown": [],
   "finalExam": { "status": "no-final" },
+  "remainingWork": { "status": "no-answer" },
   "shares": [
     { "assignmentId": "hw-1", "share": 20, "category": "Homework" },
     { "assignmentId": "exam-1", "share": 60, "category": "Exams" }
@@ -2049,6 +2129,17 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
     ],
     "otherWorkPending": false
   },
+  "remainingWork": {
+    "status": "solved",
+    "results": [
+      { "letter": "A", "status": "needed", "percent": 96.7 },
+      { "letter": "B", "status": "needed", "percent": 80 },
+      { "letter": "C", "status": "needed", "percent": 63.4 }
+    ],
+    "count": 1,
+    "singleTitle": "Final exam",
+    "missingCategories": []
+  },
   "shares": [
     { "assignmentId": "hw-1", "share": 40, "category": "Homework" },
     { "assignmentId": "final-1", "share": 60, "category": "Final Exam" }
@@ -2069,6 +2160,67 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
 ```json
 {
   "error": "Current course not found."
+}
+```
+
+### `POST /api/courses/[courseId]/grade/what-if`
+
+Answers a hypothetical: what percentage and letter would the course grade be if one ungraded assignment that counts toward the grade came back with a given score? The route is stateless — it only ever reads the course (the same ownership and `isCurrent` checks as `GET /api/courses/[courseId]/grade`), substitutes the hypothetical score in memory the way the final exam solver does, and asks the same grade engine, so the answer can never disagree with the real grade. Nothing is saved, and the manual grades route is not used. The student's saved grades and the real grade are untouched; the current grade may be "not calculated yet" (nothing graded enough), and the hypothetical is still answered, because the target's own score gives the engine something to grade.
+
+Like the final exam tool, the answer assumes every other ungraded assignment keeps counting the way the engine counts it today: ungraded work is left out of both earned and possible points, so `otherWorkPending` is `true` when other counted work has no grade yet and the real grade can move as it comes in.
+
+- **Method**: `POST`
+- **Path**: `/api/courses/[courseId]/grade/what-if`
+
+**Request**
+
+JSON body with:
+
+- `assignmentId` (string) — an assignment belonging to this course.
+- `score` (number) — the hypothetical score. It must be a finite number from 0 to the assignment's `pointsPossible`; anything else is rejected with `400`.
+
+```bash
+curl -i -X POST http://localhost:3000/api/courses/course-id/grade/what-if \
+  -H "Authorization: Bearer opaque-bearer-token" \
+  -H "Content-Type: application/json" \
+  -d '{"assignmentId":"assignment-id","score":45}'
+```
+
+**Response**
+
+`200` — the grade the hypothetical score would give, with the letter from the saved cutoffs and where it sits in the class's scale (`letterTier`, as for `letterTier` on the grade response):
+
+```json
+{
+  "percentage": 86,
+  "letter": "B",
+  "letterTier": "good",
+  "otherWorkPending": false
+}
+```
+
+`404` — the course is not a current course belonging to the student, or the assignment is not in that course:
+
+```json
+{
+  "error": "Assignment not found in this course."
+}
+```
+
+`400` — the body is not JSON, `assignmentId` is missing or empty, `score` is not a finite number, or `score` sits outside 0 to `pointsPossible`:
+
+```json
+{
+  "error": "Enter a score from 0 to 50."
+}
+```
+
+`409` — the question is refused with a reason instead of a number. `reason` is one of: `unsupported-rule` (the saved setup carries a rule no engine can express, in a weighted or a points course — the same refusal the course grade itself gets), `excused` (the assignment's grade is marked excused), `already-graded` (the assignment already has a real score; a hypothetical must never override it), `not-counted` (a score on the assignment could not move the grade: it is unmapped in a weighted course, or mapped to a category that carries no weight), `not-gradable` (`pointsPossible` is not a positive finite number), or `negative-score` / `non-finite-result` / `insufficient-data` (the grade engine refused the hypothetical grade for the same reason it would refuse the real one):
+
+```json
+{
+  "error": "This assignment is already graded, so there is nothing to try.",
+  "reason": "already-graded"
 }
 ```
 
