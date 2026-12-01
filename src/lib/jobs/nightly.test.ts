@@ -307,16 +307,16 @@ describe("runNightlyTick", () => {
     expect(result).toMatchObject({ day: "2026-11-01", due: 1, sent: 2, skippedLate: 0 });
   });
 
-  it("filters candidates to users with a preference and a subscription", async () => {
+  it("filters candidates to users with a preference and either channel registered", async () => {
     mockUserFindMany.mockResolvedValue([]);
     const { clock } = makeClock();
     await runNightlyTick(clock);
     const argument = mockUserFindMany.mock.calls[0][0] as {
       where: Record<string, unknown>;
     };
-    expect(argument.where).toMatchObject({
+    expect(argument.where).toEqual({
       OR: [{ notifyTonight: true }, { notifyDueTomorrow: true }],
-      pushSubscriptions: { some: {} },
+      AND: [{ OR: [{ pushSubscriptions: { some: {} } }, { deviceTokens: { some: {} } }] }],
     });
     expect(mockSendToUser).not.toHaveBeenCalled();
     expect(mockDeliveryCreate).not.toHaveBeenCalled();
@@ -484,6 +484,31 @@ describe("runNightlyTick", () => {
     const second = await runNightlyTick(clock);
     expect(second).toMatchObject({ due: 1, sent: 2, failed: 0, remaining: 0 });
     expect(deliveries[0]).toMatchObject({ userId: "user-a", day: DAY, tonight: true, dueTomorrow: true });
+  });
+
+  it("keeps the claim when an Apple push failed, so a reminder that may have arrived is never sent twice", async () => {
+    mockSendToUser.mockResolvedValue({ sent: 0, failed: 1, removed: 0, channel: "ios" });
+    const { clock } = makeClock();
+    const result = await runNightlyTick(clock);
+    expect(result).toMatchObject({ sent: 0, failed: 2 });
+    expect(mockDeliveryDeleteMany).not.toHaveBeenCalled();
+    expect(deliveries).toHaveLength(1);
+
+    mockDeliveryFindMany.mockImplementation(async () =>
+      deliveries.map((row) => delivery(row.userId, row.day)),
+    );
+    mockSendToUser.mockClear();
+    const second = await runNightlyTick(clock);
+    expect(second.due).toBe(0);
+    expect(mockSendToUser).not.toHaveBeenCalled();
+  });
+
+  it("gives the claim back when a web push failed on every subscription", async () => {
+    mockSendToUser.mockResolvedValue({ sent: 0, failed: 1, removed: 0, channel: "web" });
+    const { clock } = makeClock();
+    await runNightlyTick(clock);
+    expect(mockDeliveryDeleteMany).toHaveBeenCalledTimes(1);
+    expect(deliveries).toHaveLength(0);
   });
 
   it("gives the claim back after a hung load and retries the user on a later tick", async () => {

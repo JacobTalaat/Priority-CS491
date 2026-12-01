@@ -107,7 +107,7 @@ export async function runNightlyTick(
   const candidates = await prisma.user.findMany({
     where: {
       OR: [{ notifyTonight: true }, { notifyDueTomorrow: true }],
-      pushSubscriptions: { some: {} },
+      AND: [{ OR: [{ pushSubscriptions: { some: {} } }, { deviceTokens: { some: {} } }] }],
     },
     select: {
       id: true,
@@ -247,8 +247,14 @@ export async function runNightlyTick(
         );
         let tonight = false;
         let dueTomorrow = false;
+        // A failed Apple push may still have arrived (a timeout reads as a
+        // failure), so retrying it later could show the reminder twice.
+        let maybeDelivered = false;
         results.forEach((result, index) => {
           const counts = result.status === "fulfilled" ? result.value : null;
+          if (counts && counts.channel === "ios" && counts.failed > 0) {
+            maybeDelivered = true;
+          }
           if (counts && counts.sent > 0) {
             sent += 1;
             deliveredAny = true;
@@ -270,7 +276,7 @@ export async function runNightlyTick(
             where: { userId_day: { userId: user.id, day: occurrenceDay } },
             data: { tonight, dueTomorrow },
           });
-        } else {
+        } else if (!maybeDelivered) {
           // Nothing arrived, so the night was not handled: give the claim back
           // so a later tick that night retries. The delete is guarded by the
           // flags it must not have, so it can never remove a row that records
