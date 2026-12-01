@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FINAL_NOT_ON_CANVAS_MESSAGE } from "@/lib/final-exam-setup-message";
 
 const {
   mockVerifyAccessToken,
@@ -92,6 +93,7 @@ describe("POST /api/courses/[courseId]/grade-setup", () => {
       where: { courseId: "course-1" },
       create: expect.objectContaining({
         courseId: "course-1",
+        source: "student",
         categories: SETUP.categories,
         assignmentMappings: SETUP.assignmentMappings,
         finalExamWeight: 20,
@@ -100,6 +102,7 @@ describe("POST /api/courses/[courseId]/grade-setup", () => {
         confirmedAt: expect.any(Date),
       }),
       update: expect.objectContaining({
+        source: "student",
         categories: SETUP.categories,
         assignmentMappings: SETUP.assignmentMappings,
         finalExamWeight: 20,
@@ -108,6 +111,14 @@ describe("POST /api/courses/[courseId]/grade-setup", () => {
         confirmedAt: expect.any(Date),
       }),
     });
+  });
+
+  it("a student save takes ownership even over a setup sync wrote from Canvas", async () => {
+    const response = await POST(request(), context);
+    expect(response.status).toBe(200);
+    const [upsertArgs] = mockGradeSetupUpsert.mock.calls;
+    expect(upsertArgs[0].create.source).toBe("student");
+    expect(upsertArgs[0].update.source).toBe("student");
   });
 
   it("keeps saved rules when the body omits the unsupportedRules field", async () => {
@@ -187,7 +198,7 @@ describe("POST /api/courses/[courseId]/grade-setup", () => {
     );
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
-      error: "Pick which assignment is the final exam, or set the final exam weight to 0.",
+      error: FINAL_NOT_ON_CANVAS_MESSAGE,
     });
     expect(mockGradeSetupUpsert).not.toHaveBeenCalled();
   });
@@ -207,7 +218,7 @@ describe("POST /api/courses/[courseId]/grade-setup", () => {
     );
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
-      error: "Pick which assignment is the final exam, or set the final exam weight to 0.",
+      error: FINAL_NOT_ON_CANVAS_MESSAGE,
     });
     expect(mockGradeSetupUpsert).not.toHaveBeenCalled();
   });
