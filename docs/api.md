@@ -1815,9 +1815,9 @@ For a weighted course, `grade.percentage` is the average on graded work: a categ
 
 A weighted course with a calculated grade also carries `progress`, which is `null` otherwise:
 
-- `earned` — what the student has earned out of the whole course, with work not graded yet counting as 0 of its weight. Midterms worth 28 and 36 at 50% and 37%, with a 36% final still to come, give `27.32` here and `42.69` in `grade.percentage`. Once everything is graded the two are the same.
-- `graded` — the share of the course graded so far, 0-100, from the weights of regular categories with graded work. Extra credit is left out.
-- `best` — the grade with full marks on everything not graded yet. Extra credit not yet earned is left out.
+- `earned` — what the student has earned out of the whole course, with every assignment not graded yet counting as 0. Each category is measured by points: 2 of 3 graded homeworks count their points out of all three homeworks' points. Midterms worth 28 and 36 at 50% and 37%, with a 36% final still to come, give `27.32` here and `42.69` in `grade.percentage`. Once everything is graded the two are the same.
+- `graded` — the share of the course graded so far, 0-100. Each regular category adds its weight times the share of its points that are graded, so a category with 2 of 3 equal homeworks graded adds two thirds of its weight. A category with nothing posted yet, and a final exam weight held outside the categories, add nothing. Only assignments already posted in Canvas are known. Extra credit is left out.
+- `best` — `earned` plus full marks on everything not graded yet, including ungraded assignments in partly graded categories. Extra credit not yet earned is left out.
 - `bestLetter` — the letter `best` reaches, by the same rules as `letter`.
 - `bestLetterTier` — where `bestLetter` sits in the scale, as for `letterTier`.
 

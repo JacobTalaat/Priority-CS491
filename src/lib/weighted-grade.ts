@@ -16,17 +16,9 @@ export function roundPercentage(value: number): number {
   return Math.round(value * factor) / factor;
 }
 
-// "earned": what the student has earned out of the whole course, with work not
-// graded yet counting as 0 of its weight. This is the grade the student sees.
-// "graded": the average over only what's been graded, the pace they're on.
-// Projections (the final-exam solver, letter-cutoff flags) use this one, since
-// an ungraded midterm shouldn't make an A look out of reach.
-export type GradeBasis = "earned" | "graded";
-
 export function calculateWeightedGrade(
   setup: GradeSetupPayload,
   assignments: readonly GradeAssignment[],
-  basis: GradeBasis = "graded",
 ): WeightedGradeResult {
   // Rules like drops or late penalties live in the syllabus, not the scores, so refuse
   // before computing anything rather than producing a confident wrong number.
@@ -93,19 +85,7 @@ export function calculateWeightedGrade(
     return { status: "insufficient-data" };
   }
 
-  // On the "earned" basis a category with nothing graded yet (a final still to
-  // come) counts as 0 of its weight until it is. So 50% on a 28% midterm and
-  // 37% on a 36% midterm is 27.32%; the "graded" average is 27.32 / 64 = 42.7%.
-  const courseWeight =
-    setup.categories.reduce(
-      (sum, category) =>
-        !isExtraCredit(category) && Number.isFinite(category.weight) && category.weight > 0
-          ? sum + category.weight
-          : sum,
-      0,
-    ) + (Number.isFinite(setup.finalExamWeight) && setup.finalExamWeight > 0 ? setup.finalExamWeight : 0);
-  const denominator = basis === "earned" ? Math.max(courseWeight, totalWeight) : totalWeight;
-  const percentage = weightedPercentage / denominator + bonus;
+  const percentage = weightedPercentage / totalWeight + bonus;
   if (!Number.isFinite(percentage)) {
     return { status: "unsupported", reason: "non-finite-result" };
   }

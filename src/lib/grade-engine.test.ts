@@ -190,6 +190,45 @@ describe("gradeProgress", () => {
     expect(gradeProgress(setup, withBonus)).toEqual({ earned: 32.32, graded: 64, average: 47.6875, best: 68.32 });
   });
 
+  describe("a partly graded category", () => {
+    // Homework 30% with 2 of 3 graded, Exam 70% graded.
+    const partial = {
+      categories: [
+        { name: "Homework", weight: 30 },
+        { name: "Exam", weight: 70 },
+      ],
+      assignmentMappings: [
+        { assignmentId: "hw1", category: "Homework" },
+        { assignmentId: "hw2", category: "Homework" },
+        { assignmentId: "hw3", category: "Homework" },
+        { assignmentId: "exam", category: "Exam" },
+      ],
+      finalExamWeight: 0,
+      cutoffs: {},
+      classDetails: {},
+      unsupportedRules: [],
+    };
+    const scores = [
+      { id: "hw1", pointsPossible: 10, grade: { score: 8 } },
+      { id: "hw2", pointsPossible: 10, grade: { score: 10 } },
+      { id: "hw3", pointsPossible: 10, grade: null },
+      { id: "exam", pointsPossible: 100, grade: { score: 70 } },
+    ];
+
+    it("counts only the graded part of its weight, the ungraded homework as 0, and it in the best case", () => {
+      // graded: 30 x 20/30 + 70 = 90, not 100.
+      // earned: 30 x 18/30 + 70 x 0.7 = 18 + 49 = 67.
+      // best: 67 + 30 x 10/30 = 77. average: (90% x 30 + 70% x 70) / 100 = 76.
+      expect(gradeProgress(partial, scores)).toEqual({ earned: 67, graded: 90, average: 76, best: 77 });
+    });
+
+    it("reaches 100% graded, with earned, average and best equal, once the last one is graded", () => {
+      const done = scores.map((row) => (row.id === "hw3" ? { ...row, grade: { score: 6 } } : row));
+      // Homework 24 of 30 = 80%: 30 x 0.8 + 49 = 73.
+      expect(gradeProgress(partial, done)).toEqual({ earned: 73, graded: 100, average: 73, best: 73 });
+    });
+  });
+
   it("is null when nothing regular is graded", () => {
     expect(gradeProgress(setup, rows.map((row) => ({ ...row, grade: null })))).toBeNull();
   });
