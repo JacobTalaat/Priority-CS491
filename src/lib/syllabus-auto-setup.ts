@@ -156,6 +156,16 @@ export function mapToCategories(
 // Rules the grade engine can't apply (an absence penalty, extra credit) don't
 // stop it, the same as when the student confirms a read by hand: they are kept
 // as gradingNotes for the student to account for.
+// Many syllabi list the scale down to D and leave F implied. Without a bottom
+// at 0, a grade under the lowest listed cutoff would have no letter at all.
+function withFloor(cutoffs: Record<string, number>): Record<string, number> {
+  const values = Object.values(cutoffs);
+  if (values.length === 0 || values.some((value) => value <= 0) || "F" in cutoffs) {
+    return cutoffs;
+  }
+  return { ...cutoffs, F: 0 };
+}
+
 export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload | null {
   const { suggestions } = input;
   if (input.groups.some((group) => group.hasDropRules) || suggestions.unsupportedRules.some(changesTheMath)) {
@@ -211,7 +221,7 @@ export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload
     ),
     assignmentMappings,
     finalExamWeight: 0,
-    cutoffs: suggestions.cutoffs,
+    cutoffs: withFloor(suggestions.cutoffs),
     classDetails,
     unsupportedRules: [],
   };
