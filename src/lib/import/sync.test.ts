@@ -369,6 +369,29 @@ describe("syncUser", () => {
       select: { id: true, grade: { select: { score: true } } },
     });
   });
+  it("reads every class's syllabus side by side, after all courses are imported", async () => {
+    const ids = ["course-1", "course-2", "course-3", "course-4", "course-5", "course-6"];
+    mockImportCourses.mockResolvedValue({ imported: ids.length, skipped: 0, courseIds: ids });
+    mockFindMany.mockResolvedValue(ids.map(storedCourse));
+    mockImportAssignmentGroups.mockResolvedValue({ imported: 0 });
+    mockImportAssignments.mockResolvedValue({ imported: 0, skipped: 0 });
+    mockImportGrades.mockResolvedValue({ imported: 0, skipped: 0 });
+    let running = 0;
+    let peak = 0;
+    mockApplySyllabusSetup.mockImplementation(async () => {
+      expect(mockApplyCanvasSetup).toHaveBeenCalledTimes(ids.length);
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      return "applied";
+    });
+    vi.useRealTimers();
+    await syncUser(USER_ID, { syllabusReads: Number.POSITIVE_INFINITY });
+    expect(mockApplySyllabusSetup).toHaveBeenCalledTimes(ids.length);
+    expect(peak).toBe(4);
+  });
+
   it("reads syllabi only when the caller allows it, sharing one budget across courses", async () => {
     mockImportCourses.mockResolvedValue({ imported: 2, skipped: 0, courseIds: ["c1", "c2"] });
     mockFindMany.mockResolvedValue([storedCourse("course-1"), storedCourse("course-2")]);

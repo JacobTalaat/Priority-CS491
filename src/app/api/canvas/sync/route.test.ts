@@ -85,7 +85,7 @@ describe("POST /api/canvas/sync", () => {
       grades: 21,
       gradesPosted: 2,
     });
-    expect(mockSyncUser).toHaveBeenCalledWith("user-1", { syllabusReads: 2 });
+    expect(mockSyncUser).toHaveBeenCalledWith("user-1", { syllabusReads: Number.POSITIVE_INFINITY });
   });
 
   it("takes the sync lock before syncing and releases it on success", async () => {

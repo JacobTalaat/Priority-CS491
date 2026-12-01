@@ -55,9 +55,9 @@ describe("buildSyllabusSetup", () => {
     });
   });
 
-  it("prefers the Canvas group over the title", () => {
+  it("uses the Canvas group when the title names no category", () => {
     const built = buildSyllabusSetup(
-      input({ assignments: [{ id: "a1", title: "Exam review worksheet", pointsPossible: 10, groupName: "Homework" }] }),
+      input({ assignments: [{ id: "a1", title: "Reading response 3", pointsPossible: 10, groupName: "Homework" }] }),
     );
     expect(built!.assignmentMappings).toEqual([{ assignmentId: "a1", category: "Homework" }]);
   });
@@ -83,7 +83,76 @@ describe("buildSyllabusSetup", () => {
     ]);
   });
 
-  it("gives up when an assignment worth points fits no category", () => {
+  it("reads titles with no space before the number, and common short forms", () => {
+    const built = buildSyllabusSetup(
+      input({
+        assignments: [
+          { id: "a1", title: "Homework4", pointsPossible: 50, groupName: "Assignments" },
+          { id: "a2", title: "Quiz5", pointsPossible: 20, groupName: "Assignments" },
+          { id: "a3", title: "Midterm Exam2", pointsPossible: 100, groupName: "Assignments" },
+          { id: "a4", title: "HW2 - solution check", pointsPossible: 5, groupName: "Assignments" },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Homework" },
+      { assignmentId: "a2", category: "Quizzes" },
+      { assignmentId: "a3", category: "Exams" },
+      { assignmentId: "a4", category: "Homework" },
+    ]);
+  });
+
+  it("fits a title to a longer category name it partly shares", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Homework Assignments", weight: 40 },
+            { name: "Exams", weight: 60 },
+          ],
+        }),
+        assignments: [
+          { id: "a1", title: "Homework4", pointsPossible: 50, groupName: null },
+          { id: "a2", title: "Exam 1", pointsPossible: 100, groupName: null },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Homework Assignments" },
+      { assignmentId: "a2", category: "Exams" },
+    ]);
+  });
+
+  it("still gives up when a partial fit is a tie", () => {
+    expect(
+      buildSyllabusSetup(
+        input({
+          suggestions: suggestions({
+            categories: [
+              { name: "Group Project", weight: 50 },
+              { name: "Individual Project", weight: 50 },
+            ],
+          }),
+          assignments: [{ id: "a1", title: "Project 2", pointsPossible: 10, groupName: null }],
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves out an assignment the syllabus doesn't mention, even one worth points", () => {
+    const built = buildSyllabusSetup(
+      input({
+        assignments: [
+          { id: "a1", title: "Homework 1", pointsPossible: 10, groupName: "Assignments" },
+          { id: "a2", title: "Absences", pointsPossible: 10, groupName: "Assignments" },
+        ],
+        groups: [{ name: "Assignments", hasDropRules: false }],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([{ assignmentId: "a1", category: "Homework" }]);
+  });
+
+  it("gives up when nothing on Canvas matches the syllabus", () => {
     expect(
       buildSyllabusSetup(
         input({ assignments: [{ id: "a1", title: "Lab 2", pointsPossible: 10, groupName: "Labs" }] }),
@@ -115,11 +184,62 @@ describe("buildSyllabusSetup", () => {
     ["a missing weight", { categories: [{ name: "Homework", weight: null }, { name: "Exams", weight: 100 }] }],
     ["weights that don't total 100", { categories: [{ name: "Homework", weight: 30 }, { name: "Exams", weight: 50 }] }],
     ["a separate final exam weight", { finalExamWeight: 20 }],
-    ["an unsupported rule", { unsupportedRules: ["Lowest quiz dropped"] }],
     ["no categories", { categories: [] }],
     ["two categories that read the same", { categories: [{ name: "Quiz", weight: 50 }, { name: "Quizzes", weight: 50 }] }],
   ])("gives up on %s", (_label, overrides) => {
     expect(buildSyllabusSetup(input({ suggestions: suggestions(overrides as Partial<SyllabusSuggestions>) }))).toBeNull();
+  });
+
+  it("keeps rules it can't calculate as notes instead of giving up", () => {
+    const built = buildSyllabusSetup(
+      input({ suggestions: suggestions({ unsupportedRules: ["Each absence drops one percentage point.", "Extra credit up to 5%."] }) }),
+    );
+    expect(built).not.toBeNull();
+    expect(built!.unsupportedRules).toEqual([]);
+    expect(built!.classDetails.gradingNotes).toBe("Each absence drops one percentage point.\nExtra credit up to 5%.");
+  });
+
+  it("puts exams and projects filed in Canvas's default Assignments group in their own categories", () => {
+    const built = buildSyllabusSetup(
+      input({
+        suggestions: suggestions({
+          categories: [
+            { name: "Assignments", weight: 15 },
+            { name: "Attendance", weight: 5 },
+            { name: "Midterm Exam 1", weight: 20 },
+            { name: "Midterm Exam 2", weight: 20 },
+            { name: "Project", weight: 40 },
+          ],
+        }),
+        groups: [{ name: "Assignments", hasDropRules: false }, { name: "Imported Assignments", hasDropRules: false }],
+        assignments: [
+          { id: "a1", title: "HW1", pointsPossible: 10, groupName: "Assignments" },
+          { id: "a2", title: "Attendance 12", pointsPossible: 1, groupName: "Imported Assignments" },
+          { id: "a3", title: "Midterm 1", pointsPossible: 100, groupName: "Assignments" },
+          { id: "a4", title: "Midterm2", pointsPossible: 100, groupName: "Assignments" },
+          { id: "a5", title: "Project Final Report and Materials", pointsPossible: 50, groupName: "Assignments" },
+          { id: "a6", title: "Paper Discussion 1", pointsPossible: 5, groupName: "Assignments" },
+        ],
+      }),
+    );
+    expect(built!.assignmentMappings).toEqual([
+      { assignmentId: "a1", category: "Assignments" },
+      { assignmentId: "a2", category: "Attendance" },
+      { assignmentId: "a3", category: "Midterm Exam 1" },
+      { assignmentId: "a4", category: "Midterm Exam 2" },
+      { assignmentId: "a5", category: "Project" },
+      { assignmentId: "a6", category: "Assignments" },
+    ]);
+  });
+
+  it.each([
+    "The lowest quiz score is dropped.",
+    "Best 5 of 6 homework assignments count.",
+    "Exam scores may be curved.",
+    "Two quizzes will be dropped.",
+    "The final exam replaces your lowest midterm.",
+  ])("leaves a rule that changes the math (%s) for the student to confirm", (rule) => {
+    expect(buildSyllabusSetup(input({ suggestions: suggestions({ unsupportedRules: [rule] }) }))).toBeNull();
   });
 
   it("gives up when a Canvas group drops scores", () => {

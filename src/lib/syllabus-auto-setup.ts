@@ -19,17 +19,38 @@ function stem(word: string): string {
     .replace(/s$/, "");
 }
 
+// Short forms professors use in assignment titles.
+const ALIASES: Record<string, string> = { hw: "homework", hwk: "homework", proj: "project", assn: "assignment" };
+
+// "Quiz5" and "HW2" are a word and a number, the same as "Quiz 5".
 function words(text: string): string[] {
   return text
     .toLowerCase()
+    .replace(/([a-z])(\d)/g, "$1 $2")
+    .replace(/(\d)([a-z])/g, "$1 $2")
     .split(/[^a-z0-9]+/)
     .filter((word) => word.length > 0)
-    .map(stem);
+    .map((word) => stem(ALIASES[word] ?? word));
 }
 
 function nameKey(text: string): string {
   return words(text).join(" ");
 }
+
+// A syllabus rule that changes how scores combine (dropping the lowest,
+// counting the best few, curving, replacing one score with another). Applying
+// weights without it would give a confidently wrong grade, so the student
+// confirms by hand. Policy text (attendance, make-ups, extra credit) only
+// becomes a note.
+const MATH_RULE =
+  /\bdrop(s|ped|ping)?\b(?![^.]*\b(percent|percentage|letter|points?)\b)|\blowest\b|\bbest\s+\d+|\btop\s+\d+\s+of\b|\bcurve[ds]?\b|\breplace[sd]?\b|\bscaled?\b/i;
+
+function changesTheMath(rule: string): boolean {
+  return MATH_RULE.test(rule);
+}
+
+// Groups Canvas makes on its own, which hold every kind of work.
+const GENERIC_GROUPS = new Set(["assignment", "imported assignment"]);
 
 // The category an assignment belongs to, or null when no single category
 // fits. Its Canvas group decides first, since that is how the professor filed
@@ -40,33 +61,79 @@ function categoryFor(
   assignment: SyllabusSetupInput["assignments"][number],
   categories: { name: string; key: string; words: string[] }[],
 ): string | null {
-  if (assignment.groupName !== null) {
-    const groupKey = nameKey(assignment.groupName);
-    const byGroup = categories.filter((category) => category.key === groupKey);
-    if (byGroup.length === 1) {
-      return byGroup[0].name;
-    }
-  }
   const titleWords = new Set(words(assignment.title));
+  // 1. A title that names a category outright ("Midterm 2", "Project Final
+  // Report"). The more specific category wins ("Final Exam" over "Exams").
   const fits = categories.filter(
     (category) => category.words.length > 0 && category.words.every((word) => titleWords.has(word)),
   );
-  if (fits.length === 0) {
-    return null;
+  if (fits.length > 0) {
+    const most = Math.max(...fits.map((category) => category.words.length));
+    const best = fits.filter((category) => category.words.length === most);
+    return best.length === 1 ? best[0].name : null;
   }
-  const most = Math.max(...fits.map((category) => category.words.length));
-  const best = fits.filter((category) => category.words.length === most);
-  return best.length === 1 ? best[0].name : null;
+  const byGroup = (() => {
+    if (assignment.groupName === null) {
+      return null;
+    }
+    const groupKey = nameKey(assignment.groupName);
+    const matches = categories.filter((category) => category.key === groupKey);
+    return matches.length === 1 ? { name: matches[0].name, generic: GENERIC_GROUPS.has(groupKey) } : null;
+  })();
+  // 2. A group the professor made and named for a category ("Quizzes").
+  if (byGroup && !byGroup.generic) {
+    return byGroup.name;
+  }
+  // 3. A longer category name ("Midterm Exam 1") still fits a title that
+  // shares only some of its words ("Midterm 1"), when exactly one category
+  // shares the most. A shared number alone ("HW1" and "Midterm Exam 1") is
+  // no match; numbers only settle a tie between words ("Midterm 1" is Midterm
+  // Exam 1, not Midterm Exam 2).
+  const shared = categories.map((category) => {
+    const common = category.words.filter((word) => titleWords.has(word));
+    const named = common.filter((word) => !/^\d+$/.test(word)).length;
+    return named === 0 ? 0 : named * 100 + (common.length - named);
+  });
+  const top = Math.max(0, ...shared);
+  const leaders = categories.filter((_, index) => shared[index] === top);
+  if (top > 0 && leaders.length === 1) {
+    return leaders[0].name;
+  }
+  // 4. Canvas's catch-all group, last: it holds exams and projects too, so it
+  // only decides for work whose title names nothing ("Paper Discussion 1").
+  return byGroup ? byGroup.name : null;
+}
+
+// Places each assignment in the syllabus category it fits. An assignment the
+// syllabus doesn't account for (an "Absences" tracker, a survey) is left out
+// and doesn't count toward the grade; the Weights page lists it so the student
+// can place it by hand.
+export function mapToCategories(
+  categoryNames: string[],
+  assignments: SyllabusSetupInput["assignments"],
+): { assignmentId: string; category: string }[] {
+  const categories = categoryNames.map((name) => ({ name: name.trim(), key: nameKey(name), words: words(name) }));
+  const mappings: { assignmentId: string; category: string }[] = [];
+  for (const assignment of assignments) {
+    const category = categoryFor(assignment, categories);
+    if (category !== null) {
+      mappings.push({ assignmentId: assignment.id, category });
+    }
+  }
+  return mappings;
 }
 
 // A setup the syllabus states completely, ready to save without the student:
-// every category has a stated weight, they total 100, nothing needs a rule the
-// grade engine can't apply, and every assignment worth points lands in one
-// category without guessing. Anything less is null and the student confirms
-// by hand as before.
+// every category has a stated weight, they total 100, no Canvas group drops
+// scores, and every assignment worth points lands in one category without
+// guessing; an assignment the syllabus doesn't mention is left out. Anything
+// less is null and the student confirms by hand as before.
+// Rules the grade engine can't apply (an absence penalty, extra credit) don't
+// stop it, the same as when the student confirms a read by hand: they are kept
+// as gradingNotes for the student to account for.
 export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload | null {
   const { suggestions } = input;
-  if (suggestions.unsupportedRules.length > 0 || input.groups.some((group) => group.hasDropRules)) {
+  if (input.groups.some((group) => group.hasDropRules) || suggestions.unsupportedRules.some(changesTheMath)) {
     return null;
   }
   if (suggestions.categories.length === 0 || suggestions.categories.some((category) => category.weight === null)) {
@@ -87,15 +154,14 @@ export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload
     return null;
   }
 
-  const assignmentMappings: { assignmentId: string; category: string }[] = [];
-  for (const assignment of input.assignments) {
-    const category = categoryFor(assignment, categories);
-    if (category !== null) {
-      assignmentMappings.push({ assignmentId: assignment.id, category });
-    } else if (assignment.pointsPossible > 0) {
-      return null;
-    }
-    // An unplaced assignment worth no points changes no grade, so it may stay out.
+  const assignmentMappings = mapToCategories(
+    suggestions.categories.map((category) => category.name),
+    input.assignments,
+  );
+  // Nothing on Canvas matching anything in the syllabus means the read and
+  // the course don't line up; applying it would grade nothing.
+  if (input.assignments.length > 0 && assignmentMappings.length === 0) {
+    return null;
   }
 
   const classDetails: Record<string, string | null> = {};
@@ -108,6 +174,9 @@ export function buildSyllabusSetup(input: SyllabusSetupInput): GradeSetupPayload
   const contacts = formatContacts(suggestions.contacts);
   if (contacts) {
     classDetails.contacts = contacts;
+  }
+  if (suggestions.unsupportedRules.length > 0) {
+    classDetails.gradingNotes = suggestions.unsupportedRules.join("\n");
   }
   const candidate = {
     categories: suggestions.categories.map((category) => ({ name: category.name.trim(), weight: category.weight })),

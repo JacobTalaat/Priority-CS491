@@ -356,6 +356,11 @@ export function applySyllabusRead(
   return { form: nextForm, extras: hasExtras ? extras : null, canvasKept };
 }
 
+function gradingNotesOf(course: GradeSetupCourse): { gradingNotes?: string } {
+  const notes = course.gradeSetup?.classDetails.gradingNotes;
+  return typeof notes === "string" && notes.trim() !== "" ? { gradingNotes: notes } : {};
+}
+
 export function WeightsSetup({
   initialCourses,
   initialCourseId,
@@ -564,6 +569,9 @@ export function WeightsSetup({
         )
           ? form.finalExamAssignmentId
           : null,
+        // The form has no notes editor either, so keep the syllabus's grading
+        // notes; the save replaces classDetails as a whole.
+        ...gradingNotesOf(selectedCourse),
       },
       // The form has no rule editor, so keep the rules already saved for this course.
       unsupportedRules: selectedCourse.gradeSetup?.unsupportedRules ?? [],
@@ -1019,6 +1027,9 @@ function ConfirmedSummary({
   const confirmedOn = new Date(saved.confirmedAt);
   const fromCanvas = saved.source === "canvas";
   const fromSyllabus = saved.source === "syllabus";
+  // Rules a syllabus read couldn't turn into math, kept when sync applied it.
+  const notes = saved.classDetails.gradingNotes;
+  const gradingNotes = typeof notes === "string" ? notes.split("\n").filter((rule) => rule.trim() !== "") : [];
   const cutoffs = Object.entries(saved.cutoffs)
     .sort(([, a], [, b]) => b - a)
     .map(([label, value]) => `${label} ${value}`)
@@ -1066,7 +1077,26 @@ function ConfirmedSummary({
         ) : null}
       </ul>
       {cutoffs ? <p className={styles.description}>Cutoffs: {cutoffs}</p> : null}
-      {missing > 0 ? (
+      {gradingNotes.length > 0 ? (
+        <section aria-label="What the syllabus also said">
+          <Notice tone="warning">
+            The syllabus has grading rules Priority cannot calculate automatically. Account for these
+            yourself when you check your grades:
+          </Notice>
+          <ul className={styles.weightList}>
+            {gradingNotes.map((rule, index) => (
+              <li key={`${index}-${rule}`}>{rule}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {missing > 0 && fromSyllabus ? (
+        <Notice tone="warning">
+          {missing === 1 ? "1 assignment doesn’t" : `${missing} assignments don’t`} match anything in the syllabus, so{" "}
+          {missing === 1 ? "it doesn’t" : "they don’t"} count toward your grade. Edit the setup if{" "}
+          {missing === 1 ? "it belongs" : "they belong"} in a category.
+        </Notice>
+      ) : missing > 0 ? (
         <Notice tone="warning">
           {missing === 1 ? "1 assignment was" : `${missing} assignments were`} added since you confirmed and{" "}
           {missing === 1 ? "isn’t" : "aren’t"} in a category yet. Edit the setup to add{" "}
