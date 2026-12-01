@@ -46,7 +46,14 @@ export function progressSummary(progress: {
   graded: number;
   best: number;
   bestLetter: string | null;
-}): { graded: number; earnedLine: string; gradedLine: string; bestLine: string } | null {
+}): {
+  graded: number;
+  earnedLine: string;
+  gradedLine: string;
+  bestLine: string;
+  bestText: string;
+  bestLetter: string | null;
+} | null {
   if (progress.graded >= 100) {
     return null;
   }
@@ -56,6 +63,9 @@ export function progressSummary(progress: {
     earnedLine: `${pointsFormatter.format(progress.earned)} of 100 points earned so far`,
     gradedLine: `${formatPercent(progress.graded)} of the course graded so far`,
     bestLine: progress.bestLetter ? `${best} (${progress.bestLetter})` : best,
+    // The same line in parts, so the page can color the letter.
+    bestText: best,
+    bestLetter: progress.bestLetter,
   };
 }
 

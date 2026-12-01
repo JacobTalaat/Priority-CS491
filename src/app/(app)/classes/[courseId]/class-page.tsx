@@ -210,7 +210,9 @@ function GradeOverview({
             <span className={styles.grade}>{summary.headline}</span>
           )}
           {calculated && showGrades && grade.letter !== null ? (
-            <span className={styles.gradeLetter}>{grade.letter}</span>
+            <span className={styles.gradeLetter} data-tier={grade.letterTier ?? undefined}>
+              {grade.letter}
+            </span>
           ) : null}
         </p>
         {showGrades && progress ? (
@@ -227,7 +229,19 @@ function GradeOverview({
             </div>
             <p className={styles.progressLine}>{progress.earnedLine}</p>
             <p className={styles.muted}>{progress.gradedLine}</p>
-            <p className={styles.progressLine}>{progress.bestLine}</p>
+            <p className={styles.progressLine}>
+              {progress.bestText}
+              {progress.bestLetter ? (
+                <>
+                  {" "}
+                  (
+                  <span className={styles.gradeLetterInline} data-tier={grade.progress?.bestLetterTier ?? undefined}>
+                    {progress.bestLetter}
+                  </span>
+                  )
+                </>
+              ) : null}
+            </p>
           </div>
         ) : null}
         {summary.detail ? <p className={styles.muted}>{summary.detail}</p> : null}

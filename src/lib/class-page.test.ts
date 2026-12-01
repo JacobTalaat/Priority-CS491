@@ -184,6 +184,8 @@ describe("progressSummary", () => {
       earnedLine: "27.32 of 100 points earned so far",
       gradedLine: "64% of the course graded so far",
       bestLine: "Best you can still finish with: 63.3% (D)",
+      bestText: "Best you can still finish with: 63.3%",
+      bestLetter: "D",
     });
   });
 

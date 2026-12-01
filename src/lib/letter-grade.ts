@@ -31,3 +31,33 @@ export function letterGrade(percentage: number, cutoffs: Record<string, number>)
 export function letterForGrade(grade: WeightedGradeResult, cutoffs: Record<string, number>): string | null {
   return grade.status === "calculated" ? letterGrade(grade.percentage, cutoffs) : null;
 }
+
+export type LetterTier = "top" | "good" | "fair" | "low";
+
+// Where a letter sits in the class's own scale, for coloring it. Letters group
+// by family (A+, A and A- are one), families rank by their highest cutoff, and
+// the top three families are top, good and fair; the rest are low. A family
+// with the 0 floor (an F, or the F of a P/F scale) is always low. Null when the
+// letter isn't in the scale.
+export function letterTier(letter: string | null, cutoffs: Record<string, number>): LetterTier | null {
+  if (letter === null || !(letter in cutoffs)) {
+    return null;
+  }
+  const family = (label: string) => label.trim().charAt(0).toUpperCase();
+  const best = new Map<string, number>();
+  for (const [label, cutoff] of Object.entries(cutoffs)) {
+    if (typeof cutoff !== "number" || !Number.isFinite(cutoff)) {
+      continue;
+    }
+    const key = family(label);
+    best.set(key, Math.max(best.get(key) ?? -Infinity, cutoff));
+  }
+  const ranked = [...best.entries()].sort(([, a], [, b]) => b - a).map(([key]) => key);
+  const key = family(letter);
+  const floor = Object.entries(cutoffs).some(([label, cutoff]) => family(label) === key && cutoff <= 0);
+  if (floor && ranked.length > 1) {
+    return "low";
+  }
+  const index = ranked.indexOf(key);
+  return index === 0 ? "top" : index === 1 ? "good" : index === 2 ? "fair" : "low";
+}

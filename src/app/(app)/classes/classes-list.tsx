@@ -1,5 +1,6 @@
 "use client";
 
+import type { LetterTier } from "@/lib/letter-grade";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button, ButtonLink, Notice, PageHeader } from "@/components/ui";
@@ -27,6 +28,7 @@ type CardGrade =
       status: "calculated";
       percentage: number;
       letter: string | null;
+      letterTier: LetterTier | null;
       setupConfirmed: boolean;
       // Set while part of a weighted class is still to be graded: what's earned
       // out of the whole course so far.
@@ -43,6 +45,7 @@ function cardGradeFromResponse(grade: CourseGradeResponse): CardGrade {
       status: "calculated",
       percentage: grade.grade.percentage,
       letter: grade.letter,
+      letterTier: grade.letterTier ?? null,
       setupConfirmed: grade.setupConfirmed,
       ...(grade.progress && grade.progress.graded < 100 ? { earned: grade.progress.earned } : {}),
     };
@@ -242,7 +245,11 @@ function GradeContent({ grade, showGrades }: { grade: CardGrade | undefined; sho
   return (
     <>
       <span className={styles.gradeValues}>
-        {grade.letter !== null ? <span className={styles.gradeLetter}>{grade.letter}</span> : null}
+        {grade.letter !== null ? (
+          <span className={styles.gradeLetter} data-tier={grade.letterTier ?? undefined}>
+            {grade.letter}
+          </span>
+        ) : null}
         <span className={styles.gradePercent}>{formatPercent(grade.percentage)}</span>
       </span>
       {grade.earned !== undefined ? (

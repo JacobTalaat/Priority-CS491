@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // GET /api/canvas/courses
 struct ClassListResponse: Decodable, Equatable {
@@ -52,9 +53,13 @@ struct ClassGradeResponse: Decodable, Equatable {
         let graded: Double
         let best: Double
         let bestLetter: String?
+        var bestLetterTier: String? = nil
     }
 
     let letter: String?
+    // "top", "good", "fair" or "low": where the letter sits in the class's
+    // scale, for its color. Missing on older servers.
+    var letterTier: String? = nil
     let grade: ClassGrade
     var progress: Progress? = nil
     let breakdown: [Category]
@@ -96,6 +101,17 @@ enum ClassFormat {
         formatter.roundingMode = .halfUp
         formatter.maximumFractionDigits = maxDigits
         return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+
+    // The website's letter colors: green, accent, amber, red by tier.
+    static func letterColor(_ tier: String?) -> Color {
+        switch tier {
+        case "top": return Theme.success
+        case "good": return Color.accentColor
+        case "fair": return Theme.warning
+        case "low": return Theme.danger
+        default: return Theme.foreground
+        }
     }
 
     static func percent(_ value: Double) -> String {

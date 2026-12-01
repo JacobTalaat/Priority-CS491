@@ -89,7 +89,7 @@ private struct ClassRow: View {
                 Text(ClassFormat.subtitle(code: course.courseCode, term: course.term))
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
-                if case .calculated(_, _, false) = grade {
+                if case .calculated(_, _, false, _) = grade {
                     // The number is a points total until weights exist.
                     Text("Points only · weights not set up")
                         .font(.footnote)
@@ -109,11 +109,11 @@ private struct ClassRow: View {
         case nil:
             ProgressView()
                 .accessibilityLabel("Loading grade")
-        case .calculated(let percentage, let letter, _):
-            gradeValues(percentage, letter: letter)
-        case .inProgress(let percentage, let letter, let earned):
+        case .calculated(let percentage, let letter, _, let tier):
+            gradeValues(percentage, letter: letter, tier: tier)
+        case .inProgress(let percentage, let letter, let earned, let tier):
             VStack(alignment: .trailing, spacing: 2) {
-                gradeValues(percentage, letter: letter)
+                gradeValues(percentage, letter: letter, tier: tier)
                 Text("\(ClassFormat.percent(earned)) of 100 earned so far")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(Theme.secondary)
@@ -128,11 +128,11 @@ private struct ClassRow: View {
     }
 
     // The letter and the percentage at the same size, as the website shows them.
-    private func gradeValues(_ percentage: Double, letter: String?) -> some View {
+    private func gradeValues(_ percentage: Double, letter: String?, tier: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let letter {
                 Text(letter)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(ClassFormat.letterColor(tier))
             }
             Text(ClassFormat.percent(percentage))
                 .monospacedDigit()

@@ -68,6 +68,21 @@ final class ClassesModelTests: XCTestCase {
         XCTAssertEqual(model.grades["c2"], .unsupported)
     }
 
+    func testLetterTierRidesAlongToTheCard() async {
+        let api = APIFake()
+        api.set(listKey, twoClasses)
+        api.set("GET api/courses/c1/grade", #"""
+            {"course":{"id":"c1","name":"Algorithms","courseCode":"CS 341","term":"Fall 2026"},
+             "setupConfirmed":true,"setupSource":"student","engine":"weighted","letter":"C","letterTier":"fair",
+             "grade":{"status":"calculated","percentage":72},"progress":null,"breakdown":[],
+             "finalExam":{"status":"no-final"},"shares":[]}
+            """#)
+        api.set("GET api/courses/c2/grade", gradeJSON(id: "c2", grade: #"{"status":"insufficient-data"}"#))
+        let model = ClassesModel(api: api)
+        await model.load()
+        XCTAssertEqual(model.grades["c1"], .calculated(percentage: 72, letter: "C", weightsConfirmed: true, letterTier: "fair"))
+    }
+
     func testAClassStillBeingGradedShowsTheAverageWithWhatsEarned() async {
         let api = APIFake()
         api.set(listKey, twoClasses)

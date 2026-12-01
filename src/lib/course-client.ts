@@ -1,3 +1,4 @@
+import type { LetterTier } from "./letter-grade";
 import { apiRequest } from "./api-client";
 import { getToken } from "./session";
 import type { FinalExamResult } from "./final-exam-solver";
@@ -46,7 +47,15 @@ export type CourseGradeResponse = {
   // earned out of the whole course (work not graded yet at 0), graded the share
   // of the course graded so far (0-100), best the grade if everything left gets
   // full marks.
-  progress?: { earned: number; graded: number; best: number; bestLetter: string | null } | null;
+  progress?: {
+    earned: number;
+    graded: number;
+    best: number;
+    bestLetter: string | null;
+    bestLetterTier?: LetterTier | null;
+  } | null;
+  // Where letter sits in the class's scale, for its color. Missing on older servers.
+  letterTier?: LetterTier | null;
   breakdown: CategoryBreakdown[];
   finalExam: FinalExamResult;
   shares: AssignmentShare[];

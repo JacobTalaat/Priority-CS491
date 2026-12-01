@@ -1819,6 +1819,9 @@ A weighted course with a calculated grade also carries `progress`, which is `nul
 - `graded` — the share of the course graded so far, 0-100, from the weights of regular categories with graded work. Extra credit is left out.
 - `best` — the grade with full marks on everything not graded yet. Extra credit not yet earned is left out.
 - `bestLetter` — the letter `best` reaches, by the same rules as `letter`.
+- `bestLetterTier` — where `bestLetter` sits in the scale, as for `letterTier`.
+
+`letterTier` says where `letter` sits in the class's own scale, so clients can color it the same way: `top`, `good`, `fair` or `low`, or `null` with no letter. Letters group by family (A+, A and A- are one) and families rank by their highest cutoff. The top three families are `top`, `good` and `fair`, and the rest are `low`. A family that holds the 0 floor, like F, is always `low`.
 
 The response also carries `letter`: the label of the highest saved cutoff the calculated percentage reaches, so a client can show the grade as a letter without re-implementing the scale. Cutoffs live in `cutoffs` in the saved grade setup, and an exact boundary counts as reached (`80.4` with `B` at `80` is a `B`). `letter` is `null` when `grade.status` is not `calculated` — `insufficient-data` and `unsupported` never carry a letter — when the setup has no cutoffs (in particular a points course with no confirmed setup can grade on total points with no scale to name it), and when the percentage sits below every saved cutoff while no saved cutoff is `0`: a scale without an `F at 0` has no lowest label to fall back on.
 

@@ -122,3 +122,21 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* A letter's color says where it sits in the class's own scale. The letter
+   itself is always shown, so the color is never the only signal. */
+.gradeLetter[data-tier="top"] {
+  color: var(--success);
+}
+
+.gradeLetter[data-tier="good"] {
+  color: var(--accent);
+}
+
+.gradeLetter[data-tier="fair"] {
+  color: var(--warning);
+}
+
+.gradeLetter[data-tier="low"] {
+  color: var(--danger);
+}

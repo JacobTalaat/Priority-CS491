@@ -181,3 +181,29 @@
     gap: 2px;
   }
 }
+
+/* A letter's color says where it sits in the class's own scale. The letter
+   itself is always shown, so the color is never the only signal. */
+.gradeLetterInline {
+  font-weight: 700;
+}
+
+.gradeLetter[data-tier="top"],
+.gradeLetterInline[data-tier="top"] {
+  color: var(--success);
+}
+
+.gradeLetter[data-tier="good"],
+.gradeLetterInline[data-tier="good"] {
+  color: var(--accent);
+}
+
+.gradeLetter[data-tier="fair"],
+.gradeLetterInline[data-tier="fair"] {
+  color: var(--warning);
+}
+
+.gradeLetter[data-tier="low"],
+.gradeLetterInline[data-tier="low"] {
+  color: var(--danger);
+}

@@ -78,7 +78,7 @@ struct ClassDetailView: View {
                         if let letter = data.letter {
                             Text(letter)
                                 .font(.title2.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(ClassFormat.letterColor(data.letterTier))
                         }
                     }
                     if let progress {
