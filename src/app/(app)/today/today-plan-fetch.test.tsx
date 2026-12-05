@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // These tests run the real today-client against a mocked fetch, so the panel's
 // requests are asserted at the wire: opening sends a body-less GET, making a
-// plan sends a body-less POST.
+// plan sends a body-less POST, and editing saves the complete step list.
 import type { TodayItem } from "@/lib/today-client";
 import { TodayList } from "./today-list";
 
@@ -64,6 +64,19 @@ let root: ReturnType<typeof createRoot>;
 async function click(element: HTMLElement) {
   await act(async () => {
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
+async function setField(labelText: string, value: string) {
+  const label = [...container.querySelectorAll("label")].find((entry) => entry.textContent === labelText);
+  if (!label) {
+    throw new Error(`No label ${labelText}`);
+  }
+  const input = document.getElementById(label.htmlFor) as HTMLInputElement;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 
@@ -136,5 +149,37 @@ describe("the plan panel's requests on the wire", () => {
     expect((plan[1].init.headers as Record<string, string>)["Content-Type"]).toBeUndefined();
     expect(container.textContent).toContain("Skim the brief");
     expect(container.textContent).toContain("Today will use this time estimate the next time the list updates.");
+  });
+
+  it("editing a plan sends the changed steps with PATCH", async () => {
+    planRoute = (method) =>
+      method === "GET"
+        ? Response.json({ steps: PLAN_STEPS, totalMinutes: 60, cached: true, current: true })
+        : Response.json({
+            steps: [{ title: "Read the brief closely", minutes: 20 }, PLAN_STEPS[1]],
+            totalMinutes: 65,
+            cached: true,
+            current: true,
+          });
+    await click(button("Plan for Lab 3"));
+    await click(button("Edit steps"));
+    await setField("Step 1", "Read the brief closely");
+    await setField("Minutes for step 1", "20");
+    const save = button("Save steps");
+    await act(async () => {
+      save.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    const plan = planCalls();
+    expect(plan).toHaveLength(2);
+    expect(plan[1].init.method).toBe("PATCH");
+    expect(JSON.parse(String(plan[1].init.body))).toEqual({
+      steps: [
+        { title: "Read the brief closely", minutes: 20 },
+        PLAN_STEPS[1],
+      ],
+    });
+    expect((plan[1].init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+    expect(container.textContent).toContain("Read the brief closely");
   });
 });

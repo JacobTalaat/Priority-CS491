@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { PLAN_MAX_HOURS, PLAN_MIN_HOURS } from "@/lib/plan-steps";
-import { getOrCreatePlan, getSavedPlan, planInputHash } from "@/lib/plan-cache";
+import { getOrCreatePlan, getSavedPlan, parseSavedSteps, planInputHash } from "@/lib/plan-cache";
 import { NO_PLAN_ERROR } from "@/lib/plan-messages";
 import { DAILY_LIMITS, dailyLimitMessage, dailyUseClaim } from "@/lib/ai-daily-limit";
 import { prisma } from "@/lib/prisma";
@@ -25,6 +25,19 @@ async function loadAssignment(userId: string, assignmentId: string) {
       hasDueDate: true,
       pointsPossible: true,
     },
+  });
+}
+
+function currentPlanHash(
+  assignment: NonNullable<Awaited<ReturnType<typeof loadAssignment>>>,
+): string {
+  return planInputHash({
+    title: assignment.title,
+    description: assignment.description,
+    dueAt: assignment.dueAt,
+    hasDueDate: assignment.hasDueDate,
+    pointsPossible: assignment.pointsPossible,
+    hoursAvailable: null,
   });
 }
 
@@ -149,20 +162,58 @@ export async function GET(request: Request, context: RouteContext) {
   }
   // The same comparison the ranking makes: the saved plan is only current
   // while its hash still matches the assignment as it stands now.
-  const current =
-    saved.inputHash ===
-    planInputHash({
-      title: assignment.title,
-      description: assignment.description,
-      dueAt: assignment.dueAt,
-      hasDueDate: assignment.hasDueDate,
-      pointsPossible: assignment.pointsPossible,
-      hoursAvailable: null,
-    });
+  const current = saved.inputHash === currentPlanHash(assignment);
   return NextResponse.json({
     steps: saved.steps,
     totalMinutes: saved.totalMinutes,
     cached: true,
     current,
+  });
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const user = await getUserFromRequest(request);
+  if (!user) {
+    return unauthorized();
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  if (!isPlainObject(body) || !Array.isArray(body.steps)) {
+    return NextResponse.json({ error: "Send steps as an array." }, { status: 400 });
+  }
+  const steps = parseSavedSteps(body.steps);
+  if (steps === null) {
+    return NextResponse.json({ error: "Plan steps must contain 3 to 7 valid steps." }, { status: 400 });
+  }
+
+  const { assignmentId } = await context.params;
+  const assignment = await loadAssignment(user.id, assignmentId);
+  if (!assignment) {
+    return NextResponse.json({ error: "Assignment not found." }, { status: 404 });
+  }
+  const saved = await getSavedPlan(user.id, assignmentId);
+  if (!saved) {
+    return NextResponse.json({ error: NO_PLAN_ERROR }, { status: 404 });
+  }
+
+  const totalMinutes = steps.reduce((sum, step) => sum + step.minutes, 0);
+  const updated = await prisma.assignmentPlan.updateMany({
+    where: { userId: user.id, assignmentId },
+    data: { steps, totalMinutes },
+  });
+  if (updated.count === 0) {
+    return NextResponse.json({ error: NO_PLAN_ERROR }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    steps,
+    totalMinutes,
+    cached: true,
+    current: saved.inputHash === currentPlanHash(assignment),
   });
 }

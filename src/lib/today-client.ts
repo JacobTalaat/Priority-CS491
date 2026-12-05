@@ -76,6 +76,7 @@ export type SavedPlanResponse = {
 
 // POST /plan: the plan just made or served from the cache.
 export type MadePlanResponse = { steps: PlanStep[]; totalMinutes: number; cached: boolean };
+export type EditedPlanResponse = SavedPlanResponse;
 
 // Reads the saved plan only: this route never calls the AI.
 export function getPlan(assignmentId: string) {
@@ -91,5 +92,13 @@ export function makePlan(assignmentId: string) {
   return apiRequest<MadePlanResponse>(
     `/api/assignments/${encodeURIComponent(assignmentId)}/plan`,
     { method: "POST", token: getToken() },
+  );
+}
+
+// Saves edited steps without creating a new AI plan.
+export function savePlan(assignmentId: string, steps: PlanStep[]) {
+  return apiRequest<EditedPlanResponse>(
+    `/api/assignments/${encodeURIComponent(assignmentId)}/plan`,
+    { method: "PATCH", token: getToken(), body: { steps } },
   );
 }
