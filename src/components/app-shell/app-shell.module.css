@@ -96,6 +96,22 @@
   padding: 56px 0 80px;
 }
 
+.footer {
+  border-top: 1px solid var(--divider);
+  padding: 20px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.footer nav {
+  display: flex;
+  gap: 20px;
+}
+
+.footer a:hover {
+  color: var(--accent);
+}
+
 @media (max-width: 720px) {
   .topbar {
     grid-template-areas:
@@ -132,6 +148,10 @@
 
   .content {
     padding: 32px 0 56px;
+  }
+
+  .footer {
+    padding-bottom: 24px;
   }
 }
 

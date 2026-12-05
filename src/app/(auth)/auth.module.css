@@ -33,6 +33,17 @@
   width: min(100%, 420px);
 }
 
+.footer {
+  display: flex;
+  gap: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.footer a:hover {
+  color: var(--accent);
+}
+
 .heading {
   display: grid;
   gap: 10px;

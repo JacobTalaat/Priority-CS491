@@ -69,10 +69,16 @@ export default function Home() {
           <Link href="/signup" className={styles.primary}>
             Sign up
           </Link>
+          <Link href="/help" className={styles.textLink}>
+            Help
+          </Link>
+          <Link href="/privacy" className={styles.textLink}>
+            Privacy
+          </Link>
         </nav>
       </header>
 
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <section className={styles.hero}>
           <div className={`${styles.labelRow} ${styles.up} ${styles.u1}`}>
             <span className={styles.microLabel}>NJIT Capstone · Priority</span>
@@ -285,7 +291,7 @@ export default function Home() {
                 <div className={styles.metaRow}>
                   <span className={styles.microLabel}>Privacy</span>
                   <span className={styles.metaValue}>
-                    <span className={styles.todo}>[ADD PRIVACY POLICY]</span>
+                    <Link href="/privacy">Read the privacy policy</Link>
                   </span>
                 </div>
               </div>
@@ -315,6 +321,10 @@ export default function Home() {
       <footer className={styles.footer}>
         <span className={styles.microLabel}>Priority · NJIT Capstone</span>
         <span className={styles.microLabel}>Imports Canvas. Stores your token encrypted.</span>
+        <nav aria-label="Resources">
+          <Link href="/help">Help</Link>
+          <Link href="/privacy">Privacy</Link>
+        </nav>
       </footer>
     </div>
   );

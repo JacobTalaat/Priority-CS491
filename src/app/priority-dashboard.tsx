@@ -121,7 +121,7 @@ export default function PriorityDashboard() {
   }).format(new Date());
 
   return (
-    <main className="page-shell">
+    <main id="main-content" className="page-shell" tabIndex={-1}>
       <header className="topbar">
         <Link className="wordmark" href="/" aria-label="Priority home">
           <span className="wordmark-mark" aria-hidden="true">P.</span>

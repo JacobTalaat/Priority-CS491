@@ -10,7 +10,10 @@ export default function GlobalError({ error, retry }: { error: Error & { digest?
     <html lang="en">
       <body>
         <title>Something went wrong · Priority</title>
-        <main className={styles.standalone}>
+        <a className="skipLink" href="#main-content">
+          Skip to main content
+        </a>
+        <main id="main-content" className={styles.standalone} tabIndex={-1}>
           <ErrorView error={error} retry={retry} />
         </main>
       </body>

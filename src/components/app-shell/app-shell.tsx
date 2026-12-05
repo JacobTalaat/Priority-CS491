@@ -19,7 +19,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           <LogOutButton />
         </div>
       </header>
-      <main className={styles.content}>{children}</main>
+      <main id="main-content" className={styles.content} tabIndex={-1}>
+        {children}
+      </main>
+      <footer className={styles.footer}>
+        <nav aria-label="Resources">
+          <Link href="/help">Help</Link>
+          <Link href="/privacy">Privacy</Link>
+        </nav>
+      </footer>
     </div>
   );
 }
