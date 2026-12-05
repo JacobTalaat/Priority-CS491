@@ -195,9 +195,15 @@ async function buildPlan(
 // estimate while its hash still matches the assignment, which the loader
 // checks against its own input hash. Items without a matching plan stay
 // absent or untrusted in the map.
-export async function savedPlanHours(userId: string): Promise<Map<string, SavedPlanHours>> {
+export async function savedPlanHours(
+  userId: string,
+  assignmentIds?: readonly string[],
+): Promise<Map<string, SavedPlanHours>> {
+  if (assignmentIds?.length === 0) {
+    return new Map();
+  }
   const rows = await prisma.assignmentPlan.findMany({
-    where: { userId },
+    where: assignmentIds ? { userId, assignmentId: { in: [...assignmentIds] } } : { userId },
     select: { assignmentId: true, totalMinutes: true, inputHash: true },
   });
   return new Map(rows.map((row) => [row.assignmentId, { totalMinutes: row.totalMinutes, inputHash: row.inputHash }]));

@@ -33,15 +33,23 @@ type LoadState =
   | { status: "error"; message: string }
   | { status: "ready"; details: CourseDetailsResponse; grade: GradeState };
 
-// The grade is fetched separately, so a grade failure still leaves the assignments and
-// class details on screen.
+// Older API responses may omit the combined grade, so keep the separate request
+// as a compatibility fallback.
 type GradeState = { ok: true; data: CourseGradeResponse } | { ok: false; message: string };
 
 async function loadClass(courseId: string): Promise<LoadState> {
-  const [details, grade] = await Promise.all([getCourseDetails(courseId), getCourseGrade(courseId)]);
+  const details = await getCourseDetails(courseId);
   if (!details.ok) {
     return details.status === 404 ? { status: "not-found" } : { status: "error", message: details.error };
   }
+  if (details.data.grade) {
+    return {
+      status: "ready",
+      details: details.data,
+      grade: { ok: true, data: details.data.grade },
+    };
+  }
+  const grade = await getCourseGrade(courseId);
   return {
     status: "ready",
     details: details.data,

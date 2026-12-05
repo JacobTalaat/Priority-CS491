@@ -994,7 +994,7 @@ curl -i -X POST http://localhost:3000/api/canvas/token/test \
 
 ### `GET /api/canvas/courses`
 
-Returns the current-term courses imported for the authenticated student. Courses are returned only while Canvas is connected.
+Returns the current-term courses imported for the authenticated student, including each course's calculated grade summary. Courses are returned only while Canvas is connected.
 
 - **Method**: `GET`
 - **Path**: `/api/canvas/courses`
@@ -1021,7 +1021,16 @@ curl -i http://localhost:3000/api/canvas/courses \
       "name": "Introduction to Computer Science",
       "courseCode": "CS-100",
       "term": "Fall 2026",
-      "termEndsAt": "2026-12-22T05:00:00.000Z"
+      "termEndsAt": "2026-12-22T05:00:00.000Z",
+      "grade": {
+        "setupConfirmed": false,
+        "setupSource": null,
+        "engine": "points",
+        "letter": null,
+        "letterTier": null,
+        "grade": { "status": "calculated", "percentage": 80 },
+        "progress": null
+      }
     }
   ]
 }
@@ -1782,7 +1791,7 @@ A `null` weight or field means the syllabus did not state it — never zero. The
 
 ### `GET /api/courses/[courseId]`
 
-Returns one of the student's current courses with its saved class details and its assignments. The grades are the raw stored scores (no course percentages or category breakdown here). The assignments are ordered by due date with undated last. The `officeHours`, `latePolicy` and `contacts` are read from the saved class details and are null until captured.
+Returns one of the student's current courses with its saved class details, computed grade data, and assignments. Within `assignments`, grades are the raw stored scores; the top-level `grade` has the same computed shape as `GET /api/courses/[courseId]/grade`. The assignments are ordered by due date with undated last. The `officeHours`, `latePolicy` and `contacts` are read from the saved class details and are null until captured.
 
 - **Method**: `GET`
 - **Path**: `/api/courses/[courseId]`
@@ -1817,6 +1826,19 @@ curl -i http://localhost:3000/api/courses/course-id \
     "latePolicy": "10% off per day, max 3 days",
     "contacts": "prof@njit.edu; TA ta@njit.edu",
     "confirmedAt": "2026-10-11T18:30:00.000Z"
+  },
+  "grade": {
+    "setupConfirmed": false,
+    "setupSource": null,
+    "engine": "points",
+    "letter": null,
+    "letterTier": null,
+    "grade": { "status": "calculated", "percentage": 80 },
+    "progress": null,
+    "breakdown": [],
+    "finalExam": { "status": "no-final" },
+    "remainingWork": { "status": "no-remaining" },
+    "shares": [{ "assignmentId": "assignment-id", "share": 100, "category": null }]
   },
   "assignments": [
     {

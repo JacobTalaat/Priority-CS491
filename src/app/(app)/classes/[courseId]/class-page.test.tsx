@@ -5,9 +5,11 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CourseDetailsResponse, CourseGradeResponse } from "@/lib/course-client";
 
-const { mockUseShowGrades, mockGetCourseWhatIf } = vi.hoisted(() => ({
+const { mockUseShowGrades, mockGetCourseWhatIf, mockGetCourseDetails, mockGetCourseGrade } = vi.hoisted(() => ({
   mockUseShowGrades: vi.fn(),
   mockGetCourseWhatIf: vi.fn(),
+  mockGetCourseDetails: vi.fn(),
+  mockGetCourseGrade: vi.fn(),
 }));
 
 vi.mock("@/lib/grades-visibility", () => ({
@@ -16,10 +18,12 @@ vi.mock("@/lib/grades-visibility", () => ({
 
 vi.mock("@/lib/course-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/course-client")>()),
+  getCourseDetails: mockGetCourseDetails,
+  getCourseGrade: mockGetCourseGrade,
   getCourseWhatIf: mockGetCourseWhatIf,
 }));
 
-import { ClassPageView } from "./class-page";
+import { ClassPage, ClassPageView } from "./class-page";
 
 // Mounts into a real DOM so a test can click and type, and always unmounts afterwards.
 async function withMounted(element: React.ReactElement, test: (container: HTMLElement) => Promise<void>) {
@@ -152,6 +156,35 @@ const weightedGrade: CourseGradeResponse = {
     { assignmentId: "exam-1", share: 60, category: "Exams" },
   ],
 };
+
+describe("ClassPage loading", () => {
+  beforeEach(() => {
+    mockUseShowGrades.mockReset().mockReturnValue([true, () => {}]);
+    mockGetCourseDetails.mockReset();
+    mockGetCourseGrade.mockReset();
+    mockGetCourseWhatIf.mockReset();
+  });
+
+  it("uses grade data included with class details instead of making a second request", async () => {
+    mockGetCourseDetails.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { ...details, grade: weightedGrade },
+    });
+
+    await withMounted(<ClassPage courseId="c1" />, async (container) => {
+      await act(async () => {
+        await vi.waitFor(() => {
+          if (!container.textContent?.includes("90%")) {
+            throw new Error("class grade not loaded");
+          }
+        });
+      });
+      expect(mockGetCourseDetails).toHaveBeenCalledTimes(1);
+      expect(mockGetCourseGrade).not.toHaveBeenCalled();
+    });
+  });
+});
 
 describe("ClassPageView", () => {
   beforeEach(() => {

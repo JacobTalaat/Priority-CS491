@@ -46,20 +46,30 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
     select: openWorkCourseSelect,
   });
 
-  // The student's whole state in one query, never one per item. Done stays
-  // done until undone — even without a grade from Canvas; a skip only hides
-  // the item for the New York day it was skipped on.
-  const states = await prisma.itemState.findMany({ where: { userId } });
+  const assignmentIds = courses.flatMap((course) => course.assignments.map((assignment) => assignment.id));
+  const nyToday = nyDayOf(now);
+  // Only current assignments can affect Today. Done stays done until undone;
+  // a skip only hides the item for the New York day it was skipped on.
+  const states =
+    assignmentIds.length === 0
+      ? []
+      : await prisma.itemState.findMany({
+          where: {
+            userId,
+            assignmentId: { in: assignmentIds },
+            OR: [{ status: "done" }, { status: "skipped", skippedDay: nyToday }],
+          },
+          select: { assignmentId: true, status: true, skippedDay: true },
+        });
   // One more whole-state query, never one per item. A failing plan query must
   // not take Today down with it: the list still ranks on its other signals.
   let plansByAssignmentId: Map<string, SavedPlanHours>;
   try {
-    plansByAssignmentId = await savedPlanHours(userId);
+    plansByAssignmentId = await savedPlanHours(userId, assignmentIds);
   } catch {
     console.error("ranking: saved plan hours unavailable");
     plansByAssignmentId = new Map();
   }
-  const nyToday = nyDayOf(now);
   const doneIds = new Set<string>();
   const skippedTodayIds = new Set<string>();
   for (const state of states) {
@@ -86,7 +96,7 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
     const shares = new Map(
       assignmentShares(setup, assignments).map((entry) => [entry.assignmentId, entry.share]),
     );
-    collectBoundaries(setup, assignments, shares, boundariesByAssignmentId);
+    const candidateAssignmentIds = new Set<string>();
 
     for (const assignment of course.assignments) {
       const score = assignment.grade?.score;
@@ -126,7 +136,9 @@ export async function loadOpenWork(userId: string, now: Date): Promise<RankedIte
         hours,
         graded,
       });
+      candidateAssignmentIds.add(assignment.id);
     }
+    collectBoundaries(setup, assignments, shares, boundariesByAssignmentId, candidateAssignmentIds);
   }
 
   // The flag is merged after ranking: it describes risk, not urgency, so it
@@ -153,7 +165,11 @@ function collectBoundaries(
   assignments: readonly { id: string; pointsPossible: number; grade: { score: number | null } | null }[],
   sharesById: Map<string, number | null>,
   out: Map<string, LetterBoundary | null>,
+  candidateAssignmentIds: ReadonlySet<string>,
 ): void {
+  if (candidateAssignmentIds.size === 0) {
+    return;
+  }
   const gradeOf = (rows: typeof assignments) => calculateCourseGrade(setup, rows).grade;
   const grade = gradeOf(assignments);
   if (grade.status !== "calculated" || !setup || setup.finalExamWeight > 0 || !setup.cutoffs) {
@@ -169,7 +185,12 @@ function collectBoundaries(
     return result.status === "calculated" ? result.percentage : null;
   };
   for (const [assignmentId, share] of sharesById) {
-    if (typeof share !== "number" || !Number.isFinite(share) || share <= 0) {
+    if (
+      !candidateAssignmentIds.has(assignmentId) ||
+      typeof share !== "number" ||
+      !Number.isFinite(share) ||
+      share <= 0
+    ) {
       continue;
     }
     const boundary = letterBoundary(grade.percentage, setup.cutoffs);

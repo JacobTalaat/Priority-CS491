@@ -46,16 +46,16 @@ export type FinalsGradeContext = {
   assignments: CourseGradeAssignment[];
 };
 
-function setupSourceOf(source: string | undefined): CourseGradeSetupSource {
-  if (source === undefined) {
+function setupSourceOf(source: string | null | undefined): CourseGradeSetupSource {
+  if (source === undefined || source === null) {
     return null;
   }
   return source === "canvas" || source === "syllabus" ? source : "student";
 }
 
 // The grade data both loaders select: the saved setup and the assignments with
-// the grades the engines read, so the grade pages and the finals strip can
-// never load different facts about a course.
+// the grades the engines read, so course summaries, grade pages and the finals
+// strip can never load different facts about a course.
 const GRADE_SELECT = {
   gradeSetup: {
     select: {
@@ -84,7 +84,7 @@ const GRADE_SELECT = {
 
 // A loaded setup row is whatever the database held, re-validated by
 // parseSavedSetup; `source` rides beside it and says who confirmed it.
-type LoadedGradeSetupRow = (Parameters<typeof parseSavedSetup>[0] & { source?: string }) | null;
+type LoadedGradeSetupRow = (Parameters<typeof parseSavedSetup>[0] & { source?: string | null }) | null;
 
 // The one normalization for a loaded course row, shared by both loaders: the
 // saved setup is re-validated, then a final exam weight parked outside the
@@ -101,6 +101,16 @@ function normalizeGradeData(row: {
     setupSource: setupSourceOf(row.gradeSetup?.source),
     setup: savedSetup ? withFinalExamCategory(savedSetup) : null,
     assignments: row.assignments,
+  };
+}
+
+export function normalizeCourseGradeContext(
+  course: CourseGradeContext["course"],
+  row: { gradeSetup: LoadedGradeSetupRow; assignments: CourseGradeAssignment[] },
+): CourseGradeContext {
+  return {
+    course,
+    ...normalizeGradeData(row),
   };
 }
 
@@ -125,15 +135,50 @@ export async function loadCourseGradeContext(
     return null;
   }
 
-  return {
-    course: {
+  return normalizeCourseGradeContext(
+    {
       id: course.id,
       name: course.name,
       courseCode: course.courseCode,
       term: course.term,
     },
-    ...normalizeGradeData(course),
-  };
+    course,
+  );
+}
+
+export type CurrentCourseGradeContext = Omit<CourseGradeContext, "course"> & {
+  course: CourseGradeContext["course"] & { termEndsAt: Date | null };
+};
+
+export async function loadCurrentCourseGradeContexts(userId: string): Promise<CurrentCourseGradeContext[]> {
+  const courses = await prisma.course.findMany({
+    where: { userId, isCurrent: true },
+    select: {
+      id: true,
+      name: true,
+      courseCode: true,
+      term: true,
+      termEndsAt: true,
+      ...GRADE_SELECT,
+    },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
+
+  return courses.map((course) => {
+    const context = normalizeCourseGradeContext(
+      {
+        id: course.id,
+        name: course.name,
+        courseCode: course.courseCode,
+        term: course.term,
+      },
+      course,
+    );
+    return {
+      ...context,
+      course: { ...context.course, termEndsAt: course.termEndsAt },
+    };
+  });
 }
 
 // The finals strip's window: every course whose term ends on a New York

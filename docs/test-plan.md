@@ -13,6 +13,7 @@ Use this checklist for every story. Test against a local/test database and a thr
 - Start with `npm run dev` and exercise each changed acceptance criterion in a browser at desktop width and a narrow mobile width.
 - Check the normal flow plus loading, empty, validation, and API-error states that apply. Verify keyboard navigation, visible focus, and that forms and links work without a mouse.
 - Confirm the browser console has no new errors and the UI reflects the API result.
+- For performance changes, use a representative test account and record navigation-to-content-ready times for each affected page in the PR; compare them with the story's target and note the dataset and device.
 
 ## iPhone app
 

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
 import { getCanvasStatus } from "@/lib/canvas-credentials";
-import { prisma } from "@/lib/prisma";
+import { loadCurrentCourseGradeContexts } from "@/lib/course-grade-context";
+import { calculateCourseGradeSummary } from "@/lib/course-grade-data";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +17,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ connected: false, courses: [] });
   }
 
-  const courses = await prisma.course.findMany({
-    where: { userId: user.id, isCurrent: true },
-    select: { id: true, name: true, courseCode: true, term: true, termEndsAt: true },
-    orderBy: [{ name: "asc" }, { id: "asc" }],
+  const courses = await loadCurrentCourseGradeContexts(user.id);
+  return NextResponse.json({
+    connected: true,
+    courses: courses.map(({ course, ...gradeContext }) => ({
+      ...course,
+      grade: calculateCourseGradeSummary(gradeContext),
+    })),
   });
-  return NextResponse.json({ connected: true, courses });
 }

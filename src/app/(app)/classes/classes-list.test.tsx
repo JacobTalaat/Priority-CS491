@@ -51,6 +51,11 @@ function gradeResponse(overrides: Partial<CourseGradeResponse> = {}): CourseGrad
   };
 }
 
+const connectedWithGrades: ImportedCoursesResponse = {
+  connected: true,
+  courses: courses.map((course) => ({ ...course, grade: gradeResponse() })),
+};
+
 function cards(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll("li")];
 }
@@ -116,6 +121,16 @@ beforeEach(() => {
 });
 
 describe("ClassesList grid", () => {
+  it("uses grades included with the course list without making per-course requests", async () => {
+    mockGetImportedCourses.mockResolvedValue({ ok: true, status: 200, data: connectedWithGrades });
+    await withMounted(<ClassesList />, async (container) => {
+      await waitFor(() => cardsLoaded(container));
+      expect(mockGetCourseGrade).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("91.4%");
+      expect(container.textContent).toContain("A-");
+    });
+  });
+
   it("renders one linked card per course with its name and code/term meta line", async () => {
     mockGetImportedCourses.mockResolvedValue({ ok: true, status: 200, data: connected });
     mockGetCourseGrade.mockResolvedValue({ ok: true, status: 200, data: gradeResponse() });

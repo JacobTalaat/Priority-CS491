@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getUserFromRequest, unauthorized } from "@/lib/auth";
+import { normalizeCourseGradeContext } from "@/lib/course-grade-context";
+import { calculateCourseGradeData } from "@/lib/course-grade-data";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -64,7 +66,18 @@ export async function GET(request: Request, context: RouteContext) {
       courseCode: true,
       term: true,
       termEndsAt: true,
-      gradeSetup: { select: { classDetails: true, confirmedAt: true } },
+      gradeSetup: {
+        select: {
+          categories: true,
+          assignmentMappings: true,
+          finalExamWeight: true,
+          cutoffs: true,
+          classDetails: true,
+          unsupportedRules: true,
+          confirmedAt: true,
+          source: true,
+        },
+      },
       assignments: {
         select: {
           id: true,
@@ -74,7 +87,7 @@ export async function GET(request: Request, context: RouteContext) {
           pointsPossible: true,
           htmlUrl: true,
           assignmentGroup: { select: { name: true } },
-          grade: { select: { score: true, gradedAt: true } },
+          grade: { select: { score: true, gradedAt: true, excused: true } },
         },
         orderBy: [{ dueAt: { sort: "asc", nulls: "last" } }, { title: "asc" }, { id: "asc" }],
       },
@@ -83,6 +96,26 @@ export async function GET(request: Request, context: RouteContext) {
   if (!course) {
     return NextResponse.json({ error: "Current course not found." }, { status: 404 });
   }
+
+  const gradeContext = normalizeCourseGradeContext(
+    {
+      id: course.id,
+      name: course.name,
+      courseCode: course.courseCode,
+      term: course.term,
+    },
+    {
+      gradeSetup: course.gradeSetup,
+      assignments: course.assignments.map((assignment) => ({
+        id: assignment.id,
+        title: assignment.title,
+        pointsPossible: assignment.pointsPossible,
+        grade: assignment.grade
+          ? { score: assignment.grade.score, excused: assignment.grade.excused }
+          : null,
+      })),
+    },
+  );
 
   return NextResponse.json({
     course: {
@@ -93,6 +126,7 @@ export async function GET(request: Request, context: RouteContext) {
       termEndsAt: course.termEndsAt,
     },
     details: readDetails(course.gradeSetup),
+    grade: calculateCourseGradeData(gradeContext),
     assignments: course.assignments.map((assignment) => ({
       id: assignment.id,
       title: assignment.title,
