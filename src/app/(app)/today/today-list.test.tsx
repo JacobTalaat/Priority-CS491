@@ -4,16 +4,29 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGetToday, mockReadTodayHours, mockSaveTodayHours } = vi.hoisted(() => ({
+const {
+  mockGetToday,
+  mockReadTodayHours,
+  mockSaveTodayHours,
+  mockGetPlan,
+  mockGeneratePlan,
+  mockSavePlan,
+} = vi.hoisted(() => ({
   mockGetToday: vi.fn(),
   mockReadTodayHours: vi.fn(),
   mockSaveTodayHours: vi.fn(),
+  mockGetPlan: vi.fn(),
+  mockGeneratePlan: vi.fn(),
+  mockSavePlan: vi.fn(),
 }));
 
 vi.mock("@/lib/today-client", () => ({
   getToday: mockGetToday,
   markDone: vi.fn(),
   undoItem: vi.fn(),
+  getPlan: mockGetPlan,
+  generatePlan: mockGeneratePlan,
+  savePlan: mockSavePlan,
 }));
 
 vi.mock("@/lib/today-hours", async (importOriginal) => ({
@@ -23,6 +36,7 @@ vi.mock("@/lib/today-hours", async (importOriginal) => ({
 }));
 
 import type { TodayItem } from "@/lib/today-client";
+import type { TodayPlanStep } from "@/lib/today-client";
 import { TodayItems, TodayList } from "./today-list";
 
 const GENERATED_AT = "2026-10-29T20:00:00.000Z";
@@ -101,6 +115,14 @@ describe("TodayItems", () => {
     expect(html).not.toContain("javascript:");
   });
 
+  it("shows a Plan button on every Today row", () => {
+    const html = renderToStaticMarkup(
+      <TodayItems items={[item({}), item({ assignmentId: "a2", title: "Lab 3" })]} />,
+    );
+    expect(html).toContain('aria-label="Plan Problem Set 4"');
+    expect(html).toContain('aria-label="Plan Lab 3"');
+  });
+
   it("shows the boundary flag as a tag", () => {
     const html = renderToStaticMarkup(
       <TodayItems
@@ -142,6 +164,17 @@ describe("TodayList", () => {
       status: 200,
       data: { generatedAt: GENERATED_AT, items: [item({})], hoursFilter: null },
     });
+    mockGetPlan.mockReset().mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { steps: [{ title: "Read the prompt", minutes: 20 }, { title: "Draft", minutes: 40 }, { title: "Review", minutes: 10 }] },
+    });
+    mockGeneratePlan.mockReset();
+    mockSavePlan.mockReset().mockImplementation(async (_assignmentId: string, steps: TodayPlanStep[]) => ({
+      ok: true,
+      status: 200,
+      data: { steps, totalMinutes: steps.reduce((sum, step) => sum + step.minutes, 0) },
+    }));
   });
 
   it("offers an hours input and save action before loading the list", () => {
@@ -273,6 +306,43 @@ describe("TodayList", () => {
     const view = await renderLoadedList();
     expect(view.container.textContent).toContain("Showing work that fits in 2 hours tonight.");
     expect(view.container.textContent).not.toContain("Items without a time estimate count as 1 hour.");
+    await view.unmount();
+  });
+
+  it("opens a row's saved plan, lets the student edit a step, and saves it", async () => {
+    const view = await renderLoadedList();
+    const planButton = [...view.container.querySelectorAll("button")].find(
+      (entry) => entry.getAttribute("aria-label") === "Plan Problem Set 4",
+    );
+    expect(planButton).toBeTruthy();
+
+    await act(async () => {
+      planButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(mockGetPlan).toHaveBeenCalledWith("a1");
+    expect(mockGeneratePlan).not.toHaveBeenCalled();
+    const stepLabel = [...view.container.querySelectorAll("label")].find((label) => label.textContent === "Step 1");
+    const title = document.getElementById(stepLabel!.htmlFor) as HTMLInputElement;
+    expect(title.value).toBe("Read the prompt");
+
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setValue?.call(title, "Review the assignment");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveButton = [...view.container.querySelectorAll("button")].find(
+      (entry) => entry.textContent === "Save steps",
+    );
+    await act(async () => {
+      saveButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(mockSavePlan).toHaveBeenCalledWith("a1", [
+      { title: "Review the assignment", minutes: 20 },
+      { title: "Draft", minutes: 40 },
+      { title: "Review", minutes: 10 },
+    ]);
+    expect(view.container.textContent).toContain("Plan saved.");
     await view.unmount();
   });
 });

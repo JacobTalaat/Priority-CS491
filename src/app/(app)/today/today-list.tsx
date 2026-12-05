@@ -6,6 +6,7 @@ import { Button, ButtonLink, Input, Notice, PageHeader } from "@/components/ui";
 import { getToday, markDone, undoItem } from "@/lib/today-client";
 import type { TodayItem, TodayResponse } from "@/lib/today-client";
 import { isValidTodayHours, readTodayHours, saveTodayHours } from "@/lib/today-hours";
+import { PlanPanel } from "./plan-panel";
 import { boundaryTag, dueLabel, shareLabel } from "@/lib/today-list";
 import styles from "./today.module.css";
 
@@ -91,6 +92,10 @@ function safeCanvasUrl(htmlUrl: string | null): string | null {
 export function TodayList() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [undo, setUndo] = useState<UndoState | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<{
+    item: TodayItem;
+    hoursAvailable: number | null;
+  } | null>(null);
   const [actionError, setActionError] = useState<ActionError | null>(null);
   const [hoursValue, setHoursValue] = useState("");
   const [hoursError, setHoursError] = useState<string | null>(null);
@@ -419,7 +424,11 @@ export function TodayList() {
               </Button>
             </section>
           ) : state.data.items.length === 0 && planStale ? null : (
-            <TodayItems items={state.data.items} onDone={handleDone} />
+            <TodayItems
+              items={state.data.items}
+              onDone={handleDone}
+              onPlan={(item) => setSelectedPlan({ item, hoursAvailable: activeHours.current })}
+            />
           )}
         </>
       ) : null}
@@ -431,6 +440,13 @@ export function TodayList() {
           </button>
         </div>
       ) : null}
+      {selectedPlan ? (
+        <PlanPanel
+          item={selectedPlan.item}
+          hoursAvailable={selectedPlan.hoursAvailable}
+          onClose={() => setSelectedPlan(null)}
+        />
+      ) : null}
     </>
   );
 }
@@ -438,10 +454,12 @@ export function TodayList() {
 export function TodayItems({
   items,
   onDone,
+  onPlan,
   now,
 }: {
   items: TodayItem[];
   onDone?: (item: TodayItem, index: number) => void;
+  onPlan?: (item: TodayItem) => void;
   // Fixed in tests so "today" and "tomorrow" don't depend on the clock.
   now?: Date;
 }) {
@@ -512,6 +530,14 @@ export function TodayItems({
                   <span className={styles.shareLabel}>of grade</span>
                 </span>
               ) : null}
+              <button
+                type="button"
+                className={styles.planButton}
+                aria-label={`Plan ${item.title}`}
+                onClick={() => onPlan?.(item)}
+              >
+                Plan
+              </button>
               {onDone ? (
                 <button
                   type="button"

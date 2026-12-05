@@ -4,11 +4,13 @@ const {
   mockVerifyAccessToken,
   mockUserFindUnique,
   mockAssignmentFindFirst,
+  mockAssignmentUpdate,
   mockPlanAssignment,
 } = vi.hoisted(() => ({
   mockVerifyAccessToken: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockAssignmentFindFirst: vi.fn(),
+  mockAssignmentUpdate: vi.fn(),
   mockPlanAssignment: vi.fn(),
 }));
 
@@ -19,7 +21,7 @@ vi.mock("@/lib/supabase", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: mockUserFindUnique },
-    assignment: { findFirst: mockAssignmentFindFirst },
+    assignment: { findFirst: mockAssignmentFindFirst, update: mockAssignmentUpdate },
   },
 }));
 
@@ -28,7 +30,7 @@ vi.mock("@/lib/plan-steps", async (importOriginal) => {
   return { ...actual, planAssignment: mockPlanAssignment };
 });
 
-import { POST } from "./route";
+import { GET, PATCH, POST } from "./route";
 
 const ASSIGNMENT_ROW = {
   title: "Project proposal",
@@ -36,6 +38,7 @@ const ASSIGNMENT_ROW = {
   dueAt: new Date("2026-10-19T03:59:00Z"),
   hasDueDate: true,
   pointsPossible: 100,
+  planSteps: null,
 };
 
 const STEPS = [
@@ -82,6 +85,7 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
     });
     mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
     mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
+    mockAssignmentUpdate.mockReset().mockResolvedValue({});
     mockPlanAssignment.mockReset().mockResolvedValue({ ok: true, steps: STEPS });
   });
 
@@ -93,12 +97,18 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
     expect(mockAssignmentFindFirst).toHaveBeenCalledWith({
       where: { id: "assignment-1", course: { userId: "user-1", isCurrent: true } },
       select: {
+        id: true,
         title: true,
         description: true,
         dueAt: true,
         hasDueDate: true,
         pointsPossible: true,
+        planSteps: true,
       },
+    });
+    expect(mockAssignmentUpdate).toHaveBeenCalledWith({
+      where: { id: "assignment-1" },
+      data: { planSteps: STEPS },
     });
     expect(mockPlanAssignment).toHaveBeenCalledWith(
       {
@@ -208,5 +218,84 @@ describe("POST /api/assignments/[assignmentId]/plan", () => {
   it("forces dynamic rendering", async () => {
     const { dynamic } = await import("./route");
     expect(dynamic).toBe("force-dynamic");
+  });
+});
+
+describe("GET /api/assignments/[assignmentId]/plan", () => {
+  beforeEach(() => {
+    mockVerifyAccessToken.mockReset().mockResolvedValue({
+      authUserId: "auth-user-1",
+      email: "student@example.com",
+    });
+    mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
+    mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
+  });
+
+  it("returns no steps when the assignment has no saved plan", async () => {
+    const response = await GET(request(), context);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ steps: null });
+  });
+
+  it("returns the saved plan for the student's current assignment", async () => {
+    mockAssignmentFindFirst.mockResolvedValue({ ...ASSIGNMENT_ROW, planSteps: STEPS });
+    const response = await GET(request(), context);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ steps: STEPS });
+  });
+
+  it("does not expose assignments outside the student's current courses", async () => {
+    mockAssignmentFindFirst.mockResolvedValue(null);
+    const response = await GET(request(), context);
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "Assignment not found." });
+  });
+});
+
+describe("PATCH /api/assignments/[assignmentId]/plan", () => {
+  beforeEach(() => {
+    mockVerifyAccessToken.mockReset().mockResolvedValue({
+      authUserId: "auth-user-1",
+      email: "student@example.com",
+    });
+    mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
+    mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
+    mockAssignmentUpdate.mockReset().mockResolvedValue({});
+  });
+
+  it("saves valid edited steps and returns their total time", async () => {
+    const edited = [
+      { title: "Read the prompt", minutes: 20 },
+      { title: "Draft the proposal", minutes: 50 },
+      { title: "Proofread", minutes: 10 },
+    ];
+    const response = await PATCH(request({ steps: edited }), context);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ steps: edited, totalMinutes: 80 });
+    expect(mockAssignmentUpdate).toHaveBeenCalledWith({
+      where: { id: "assignment-1" },
+      data: { planSteps: edited },
+    });
+  });
+
+  it("rejects malformed or out-of-range steps without saving", async () => {
+    for (const steps of [[], [{ title: "Only one", minutes: 30 }], [
+      { title: "One", minutes: 30 },
+      { title: "Two", minutes: 30 },
+      { title: "Three", minutes: "30" },
+    ]]) {
+      const response = await PATCH(request({ steps }), context);
+      expect(response.status).toBe(400);
+    }
+    expect(mockAssignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it("requires authentication and assignment ownership", async () => {
+    const unauthorizedResponse = await PATCH(request({ steps: STEPS }, false), context);
+    expect(unauthorizedResponse.status).toBe(401);
+    mockAssignmentFindFirst.mockResolvedValue(null);
+    const missingResponse = await PATCH(request({ steps: STEPS }), context);
+    expect(missingResponse.status).toBe(404);
+    expect(mockAssignmentUpdate).not.toHaveBeenCalled();
   });
 });

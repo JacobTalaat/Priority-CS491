@@ -2028,9 +2028,51 @@ curl -i http://localhost:3000/api/courses/course-id/grade \
 }
 ```
 
+### `GET /api/assignments/[assignmentId]/plan`
+
+Returns the student's saved plan for an assignment in a current course, or `steps: null` if no plan has been generated yet.
+
+- **Method**: `GET`
+- **Path**: `/api/assignments/[assignmentId]/plan`
+
+**Request**
+
+No body. Send an app-session bearer token.
+
+```bash
+curl -i http://localhost:3000/api/assignments/assignment-id/plan \
+  -H "Authorization: Bearer opaque-bearer-token"
+```
+
+**Response**
+
+`200` — saved steps, or `null` when the student has not made a plan:
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief", "minutes": 15 },
+    { "title": "Draft the outline", "minutes": 45 },
+    { "title": "Review and submit", "minutes": 20 }
+  ]
+}
+```
+
+`401` — no valid app session:
+
+```json
+{ "error": "Unauthorized" }
+```
+
+`404` — the assignment does not belong to a current course of this student:
+
+```json
+{ "error": "Assignment not found." }
+```
+
 ### `POST /api/assignments/[assignmentId]/plan`
 
-Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, so tonight can start instead of being spent staring at the work. Nothing about the plan is saved; ask again any time. The due date in the prompt is rendered in `America/New_York` campus time.
+Asks the AI to break one of the student's current-course assignments into 3 to 7 concrete steps with minute estimates, then saves them for later editing. The due date in the prompt is rendered in `America/New_York` campus time.
 
 - **Method**: `POST`
 - **Path**: `/api/assignments/[assignmentId]/plan`
@@ -2109,6 +2151,69 @@ curl -i -X POST http://localhost:3000/api/assignments/assignment-id/plan \
 {
   "error": "Priority couldn't turn this assignment into steps right now. Try again in a little while."
 }
+```
+
+### `PATCH /api/assignments/[assignmentId]/plan`
+
+Saves the student's edited steps for an assignment in one of their current courses. A plan must contain 3 to 7 steps; each title must be 1 to 120 characters and each duration must be a whole number from 5 to 240 minutes.
+
+- **Method**: `PATCH`
+- **Path**: `/api/assignments/[assignmentId]/plan`
+
+**Request**
+
+Send the full list of steps as JSON with an app-session bearer token.
+
+```bash
+curl -i -X PATCH http://localhost:3000/api/assignments/assignment-id/plan \
+  -H "Authorization: Bearer opaque-bearer-token" \
+  -H "Content-Type: application/json" \
+  -d '{"steps":[{"title":"Skim the project brief","minutes":15},{"title":"Draft the outline","minutes":45},{"title":"Review and submit","minutes":20}]}'
+```
+
+**Response**
+
+`200` — the saved steps and their total duration:
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief", "minutes": 15 },
+    { "title": "Draft the outline", "minutes": 45 },
+    { "title": "Review and submit", "minutes": 20 }
+  ],
+  "totalMinutes": 80
+}
+```
+
+`400` — the request body is not valid JSON:
+
+```json
+{ "error": "Invalid JSON body." }
+```
+
+`400` — `steps` is missing or is not an array:
+
+```json
+{ "error": "Send steps as an array." }
+```
+
+`400` — the array has the wrong number of steps or a step is outside the accepted bounds:
+
+```json
+{ "error": "Plan steps must contain 3 to 7 valid steps." }
+```
+
+`401` — no valid app session:
+
+```json
+{ "error": "Unauthorized" }
+```
+
+`404` — the assignment does not belong to a current course of this student:
+
+```json
+{ "error": "Assignment not found." }
 ```
 
 ### `GET /api/jobs/daily-sync`

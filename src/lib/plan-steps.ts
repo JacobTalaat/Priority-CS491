@@ -136,6 +136,10 @@ export function parsePlanSteps(raw: unknown, maxTotalMinutes?: number): ParsedPl
   return { ok: true, steps };
 }
 
+export function validatePlanSteps(steps: unknown): ParsedPlanSteps {
+  return parsePlanSteps(JSON.stringify({ steps }));
+}
+
 export async function planAssignment(assignment: PlanInput, userId: string): Promise<PlanResult> {
   // The smallest accepted budget leaves room for several valid plans, so an
   // over-budget answer is the model ignoring the limit, not an impossible ask.

@@ -249,6 +249,7 @@
   gap: 16px;
 }
 
+.planButton,
 .doneButton {
   min-height: 32px;
   padding: 0 12px;
@@ -264,11 +265,18 @@
     color 160ms ease;
 }
 
+.planButton {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--divider));
+  color: var(--accent);
+}
+
+.planButton:hover,
 .doneButton:hover {
   border-color: var(--accent);
   color: var(--accent);
 }
 
+.planButton:focus-visible,
 .doneButton:focus-visible,
 .undoButton:focus-visible {
   outline: 1px solid var(--accent);
