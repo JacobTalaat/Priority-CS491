@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { getPlan, makePlan } from "@/lib/today-client";
+import type { SavedPlanResponse } from "@/lib/today-client";
 import { NO_PLAN_ERROR } from "@/lib/plan-messages";
 import { EMPTY_PANEL, planPanelError } from "./plan-panel";
 import type { PlanPanel, PlanPanelState, PlansController } from "./plan-panel";
@@ -86,6 +87,20 @@ export function usePlanPanels(getSeq: { current: number }): {
     }
   }
 
+  function applySavedPlan(id: string, saved: SavedPlanResponse) {
+    patchPlanPanel(id, (panel) => ({
+      ...panel,
+      state: {
+        status: "ready",
+        steps: saved.steps,
+        totalMinutes: saved.totalMinutes,
+        current: saved.current,
+        fresh: saved.current,
+        madeAt: saved.current ? getSeq.current : 0,
+      },
+    }));
+  }
+
   function togglePlanPanel(id: string) {
     const panel = planPanels.get(id) ?? EMPTY_PANEL;
     const open = !panel.open;
@@ -118,6 +133,7 @@ export function usePlanPanels(getSeq: { current: number }): {
     onToggle: togglePlanPanel,
     onMake: makePlanFor,
     onRetryLoad: (id) => void loadSavedPlan(id),
+    onSaved: applySavedPlan,
   };
 
   return { plans, clearFreshNotes };

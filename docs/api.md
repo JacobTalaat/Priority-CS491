@@ -2396,6 +2396,77 @@ curl -i http://localhost:3000/api/assignments/assignment-id/plan \
 }
 ```
 
+### `PATCH /api/assignments/[assignmentId]/plan`
+
+Saves a student's edits to an existing saved plan. This route never calls the AI. It updates the saved steps and their total duration while preserving the original assignment-input hash, so editing an outdated plan does not make it current or affect Today ranking.
+
+- **Method**: `PATCH`
+- **Path**: `/api/assignments/[assignmentId]/plan`
+
+**Request**
+
+Send all steps as JSON with an app-session bearer token. A plan must contain 3 to 7 steps; each title must be 1 to 120 characters and each duration must be a whole number from 5 to 240 minutes.
+
+```bash
+curl -i -X PATCH http://localhost:3000/api/assignments/assignment-id/plan \
+  -H "Authorization: Bearer opaque-bearer-token" \
+  -H "Content-Type: application/json" \
+  -d '{"steps":[{"title":"Skim the project brief","minutes":20},{"title":"Draft the outline","minutes":45},{"title":"Review and submit","minutes":20}]}'
+```
+
+**Response**
+
+`200` — the saved steps and their total duration, with `current` indicating whether the plan's original assignment inputs are unchanged:
+
+```json
+{
+  "steps": [
+    { "title": "Skim the project brief", "minutes": 20 },
+    { "title": "Draft the outline", "minutes": 45 },
+    { "title": "Review and submit", "minutes": 20 }
+  ],
+  "totalMinutes": 85,
+  "cached": true,
+  "current": true
+}
+```
+
+`400` — invalid JSON:
+
+```json
+{ "error": "Invalid JSON body." }
+```
+
+`400` — a missing or invalid steps array:
+
+```json
+{ "error": "Send steps as an array." }
+```
+
+`400` — fewer than 3 or more than 7 steps, or a step title or duration outside the accepted bounds:
+
+```json
+{ "error": "Plan steps must contain 3 to 7 valid steps." }
+```
+
+`401` — no valid app session:
+
+```json
+{ "error": "Unauthorized" }
+```
+
+`404` — the assignment is not in one of the student's current courses:
+
+```json
+{ "error": "Assignment not found." }
+```
+
+`404` — no plan has been saved yet:
+
+```json
+{ "error": "No plan yet." }
+```
+
 ### `GET /api/jobs/daily-sync`
 
 Runs one tick of the daily Canvas sync job. Every call counts: the job is a resumable tick rather than one long run, so a scheduler should call this every 15 minutes until the response reports `finished: true`. The tick syncs connected users (a stored Canvas token or a saved calendar feed) who have not been attempted yet in the current America/New_York calendar day, one at a time, and stops starting new users once 40 seconds of the tick are spent; every user it did start is awaited to completion. The per-day `SyncRun` is created by the first tick and later ticks add to its counters; the tick that finds nobody left sets `finishedAt`.

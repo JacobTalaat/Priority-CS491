@@ -7,6 +7,7 @@ const {
   mockPlanAssignment,
   mockPlanFindUnique,
   mockPlanUpsert,
+  mockPlanUpdateMany,
   mockQueryRaw,
   mockExecuteRaw,
 } = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const {
   mockPlanAssignment: vi.fn(),
   mockPlanFindUnique: vi.fn(),
   mockPlanUpsert: vi.fn(),
+  mockPlanUpdateMany: vi.fn(),
   mockQueryRaw: vi.fn(),
   mockExecuteRaw: vi.fn(),
 }));
@@ -37,6 +39,7 @@ vi.mock("@/lib/prisma", () => ({
     assignmentPlan: {
       findUnique: mockPlanFindUnique,
       upsert: mockPlanUpsert,
+      updateMany: mockPlanUpdateMany,
     },
   },
 }));
@@ -47,7 +50,7 @@ vi.mock("@/lib/plan-steps", async (importOriginal) => {
 });
 
 import { planInputHash } from "@/lib/plan-cache";
-import { GET, POST } from "./route";
+import { GET, PATCH, POST } from "./route";
 
 const ASSIGNMENT_ROW = {
   title: "Project proposal",
@@ -97,6 +100,30 @@ function getRequest(withSession = true): Request {
   return new Request("http://localhost/api/assignments/assignment-1/plan", {
     method: "GET",
     headers,
+  });
+}
+
+function patchRequest(body: unknown, withSession = true): Request {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (withSession) {
+    headers.set("Authorization", "Bearer session-token");
+  }
+  return new Request("http://localhost/api/assignments/assignment-1/plan", {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
+function rawPatchRequest(rawBody: string, withSession = true): Request {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (withSession) {
+    headers.set("Authorization", "Bearer session-token");
+  }
+  return new Request("http://localhost/api/assignments/assignment-1/plan", {
+    method: "PATCH",
+    headers,
+    body: rawBody,
   });
 }
 
@@ -526,6 +553,107 @@ describe("GET /api/assignments/[assignmentId]/plan", () => {
       totalMinutes: 80,
       cached: true,
       current: false,
+    });
+  });
+
+  describe("PATCH /api/assignments/[assignmentId]/plan", () => {
+    beforeEach(() => {
+      mockVerifyAccessToken.mockReset().mockResolvedValue({
+        authUserId: "auth-user-1",
+        email: "student@example.com",
+      });
+      mockUserFindUnique.mockReset().mockResolvedValue(authUserRow());
+      mockAssignmentFindFirst.mockReset().mockResolvedValue(ASSIGNMENT_ROW);
+      mockPlanFindUnique.mockReset().mockImplementation(async () => store.row);
+      mockPlanUpdateMany.mockReset().mockImplementation(
+        async ({
+          where,
+          data,
+        }: {
+          where: { userId: string; assignmentId: string };
+          data: Record<string, unknown>;
+        }) => {
+          if (
+            store.row === null ||
+            store.row.userId !== where.userId ||
+            store.row.assignmentId !== where.assignmentId
+          ) {
+            return { count: 0 };
+          }
+          store.row = { ...store.row, ...data };
+          return { count: 1 };
+        },
+      );
+      store.row = null;
+    });
+
+    it("saves edited steps for the authenticated student's plan without changing its input hash", async () => {
+      store.row = {
+        userId: "user-1",
+        assignmentId: "assignment-1",
+        steps: STEPS,
+        totalMinutes: 80,
+        inputHash: ASSIGNMENT_HASH,
+      };
+      const edited = [
+        { title: "Read the brief", minutes: 20 },
+        { title: "Draft the outline", minutes: 50 },
+        { title: "Review and submit", minutes: 15 },
+      ];
+      const response = await PATCH(patchRequest({ steps: edited }), context);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        steps: edited,
+        totalMinutes: 85,
+        cached: true,
+        current: true,
+      });
+      expect(mockPlanUpdateMany).toHaveBeenCalledWith({
+        where: { userId: "user-1", assignmentId: "assignment-1" },
+        data: { steps: edited, totalMinutes: 85 },
+      });
+      expect(store.row).toEqual({
+        userId: "user-1",
+        assignmentId: "assignment-1",
+        steps: edited,
+        totalMinutes: 85,
+        inputHash: ASSIGNMENT_HASH,
+      });
+    });
+
+    it("rejects malformed or out-of-range steps without saving", async () => {
+      for (const request of [
+        rawPatchRequest("{not-json"),
+        patchRequest({}),
+        patchRequest({ steps: [] }),
+        patchRequest({
+          steps: [
+            { title: "One", minutes: 30 },
+            { title: "Two", minutes: 30 },
+            { title: "Three", minutes: "30" },
+          ],
+        }),
+      ]) {
+        const response = await PATCH(request, context);
+        expect(response.status).toBe(400);
+      }
+      expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("requires authentication and current-course ownership", async () => {
+      const unauthorizedResponse = await PATCH(patchRequest({ steps: STEPS }, false), context);
+      expect(unauthorizedResponse.status).toBe(401);
+      mockAssignmentFindFirst.mockResolvedValue(null);
+      const missingResponse = await PATCH(patchRequest({ steps: STEPS }), context);
+      expect(missingResponse.status).toBe(404);
+      expect(mockPlanUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("returns no-plan when there is no saved plan for this assignment", async () => {
+      const response = await PATCH(patchRequest({ steps: STEPS }), context);
+      expect(response.status).toBe(404);
+      await expect(response.json()).resolves.toEqual({ error: "No plan yet." });
+      expect(mockPlanUpdateMany).not.toHaveBeenCalled();
     });
   });
 

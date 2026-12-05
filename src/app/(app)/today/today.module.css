@@ -328,6 +328,33 @@
   gap: 8px;
 }
 
+.planEditForm {
+  display: grid;
+  width: 100%;
+  gap: 12px;
+}
+
+.planEditList {
+  display: grid;
+  width: 100%;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planEditStep {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  gap: 12px;
+}
+
+.planEditActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .planStepTitle {
   overflow-wrap: anywhere;
 }
@@ -489,5 +516,9 @@
     flex-direction: column;
     align-items: flex-end;
     gap: 0;
+  }
+
+  .planEditStep {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

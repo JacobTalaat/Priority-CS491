@@ -543,7 +543,12 @@ export function TodayList() {
             // and reads its Canvas facts on mount.
             <CaughtUpPanel onSynced={() => void reload()} />
           ) : (
-            <TodayItems items={state.data.items} onAction={handleAction} plans={plans} />
+            <TodayItems
+              items={state.data.items}
+              onAction={handleAction}
+              plans={plans}
+              onPlanSaved={() => void quietReload()}
+            />
           )}
         </>
       ) : null}
@@ -571,6 +576,7 @@ export function TodayItems({
   onAction,
   now,
   plans,
+  onPlanSaved,
 }: {
   items: TodayItem[];
   onAction?: (item: TodayItem, index: number, action: TodayItemAction) => void;
@@ -578,6 +584,7 @@ export function TodayItems({
   now?: Date;
   // The list's plan panels; left out when the panels are not wired up.
   plans?: PlansController;
+  onPlanSaved?: () => void;
 }) {
   if (items.length === 0) {
     return (
@@ -600,7 +607,15 @@ export function TodayItems({
       {/* Keyed by assignment so a row keeps its own panel and DOM across
           quiet reloads and reordering while the row stays listed. */}
       {items.map((item, index) => (
-        <TodayRow key={item.assignmentId} item={item} index={index} onAction={onAction} now={now} plans={plans} />
+        <TodayRow
+          key={item.assignmentId}
+          item={item}
+          index={index}
+          onAction={onAction}
+          now={now}
+          plans={plans}
+          onPlanSaved={onPlanSaved}
+        />
       ))}
     </ol>
   );
@@ -612,12 +627,14 @@ function TodayRow({
   onAction,
   now,
   plans,
+  onPlanSaved,
 }: {
   item: TodayItem;
   index: number;
   onAction?: (item: TodayItem, index: number, action: TodayItemAction) => void;
   now?: Date;
   plans?: PlansController;
+  onPlanSaved?: () => void;
 }) {
   const share = shareLabel(item.share);
   const tag = boundaryTag(item.boundary);
@@ -667,6 +684,10 @@ function TodayRow({
             onToggle={() => plans.onToggle(item.assignmentId)}
             onMake={() => plans.onMake(item.assignmentId)}
             onRetryLoad={() => plans.onRetryLoad(item.assignmentId)}
+            onSaved={(saved) => {
+              plans.onSaved(item.assignmentId, saved);
+              onPlanSaved?.();
+            }}
           />
         ) : null}
       </div>

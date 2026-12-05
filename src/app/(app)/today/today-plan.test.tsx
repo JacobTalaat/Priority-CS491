@@ -3,10 +3,19 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGetToday, mockGetPlan, mockMakePlan, mockMarkDone, mockSkipItem, mockUndoItem } = vi.hoisted(() => ({
+const {
+  mockGetToday,
+  mockGetPlan,
+  mockMakePlan,
+  mockSavePlan,
+  mockMarkDone,
+  mockSkipItem,
+  mockUndoItem,
+} = vi.hoisted(() => ({
   mockGetToday: vi.fn(),
   mockGetPlan: vi.fn(),
   mockMakePlan: vi.fn(),
+  mockSavePlan: vi.fn(),
   mockMarkDone: vi.fn(),
   mockSkipItem: vi.fn(),
   mockUndoItem: vi.fn(),
@@ -16,6 +25,7 @@ vi.mock("@/lib/today-client", () => ({
   getPlan: mockGetPlan,
   getToday: mockGetToday,
   makePlan: mockMakePlan,
+  savePlan: mockSavePlan,
   markDone: mockMarkDone,
   skipItem: mockSkipItem,
   undoItem: mockUndoItem,
@@ -129,6 +139,19 @@ function panel(id: string): HTMLElement {
   return found as HTMLElement;
 }
 
+async function setField(labelText: string, value: string) {
+  const label = [...container.querySelectorAll("label")].find((entry) => entry.textContent === labelText);
+  if (!label) {
+    throw new Error(`No label ${labelText}`);
+  }
+  const input = document.getElementById(label.htmlFor) as HTMLInputElement;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 async function click(element: HTMLElement) {
   await act(async () => {
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -164,6 +187,7 @@ beforeEach(async () => {
   mockGetToday.mockReset().mockResolvedValue(FULL_LIST);
   mockGetPlan.mockReset();
   mockMakePlan.mockReset();
+  mockSavePlan.mockReset();
   mockMarkDone.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a1", status: "done" } });
   mockSkipItem.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", status: "skipped" } });
   mockUndoItem.mockReset().mockResolvedValue({ ok: true, status: 200, data: { assignmentId: "a2", undone: true } });
@@ -223,6 +247,49 @@ describe("opening a row's plan panel", () => {
   it("keeps the status region in the panel before and after its text changes", async () => {
     await openPlan("Plan for Lab 3", savedPlanResponse());
     expect(panel("plan-a2").querySelector("[role='status']")).toBeTruthy();
+  });
+
+  it("edits step text and minutes, saves them, and refreshes Today", async () => {
+    await openPlan("Plan for Lab 3", savedPlanResponse());
+    const edited = [
+      { title: "Read the brief carefully", minutes: 25 },
+      { title: "Draft the outline", minutes: 45 },
+      { title: "Write the intro", minutes: 75 },
+    ];
+    mockSavePlan.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { steps: edited, totalMinutes: 145, cached: true, current: true },
+    });
+
+    await click(button("Edit steps"));
+    await setField("Step 1", "Read the brief carefully");
+    await setField("Minutes for step 1", "25");
+    const save = button("Save steps");
+    await act(async () => {
+      save.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(mockSavePlan).toHaveBeenCalledWith("a2", edited);
+    expect(container.textContent).toContain("Read the brief carefully");
+    expect(container.textContent).toContain("Total: 2 hr 25 min");
+    expect(mockGetToday).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the editor open and displays a save error", async () => {
+    await openPlan("Plan for Lab 3", savedPlanResponse());
+    mockSavePlan.mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: "Plans are paused for now.",
+    });
+    await click(button("Edit steps"));
+    const save = button("Save steps");
+    await act(async () => {
+      save.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain("Plans are paused for now.");
+    expect(button("Save steps")).toBeTruthy();
   });
 
   it("shows a second row's plan without disturbing the first", async () => {
