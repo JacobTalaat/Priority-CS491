@@ -11,7 +11,13 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         </span>
         <span>PRIORITY</span>
       </Link>
-      <main className={styles.panel}>{children}</main>
+      <main id="main-content" className={styles.panel} tabIndex={-1}>
+        {children}
+      </main>
+      <footer className={styles.footer}>
+        <Link href="/help">Help</Link>
+        <Link href="/privacy">Privacy</Link>
+      </footer>
     </div>
   );
 }

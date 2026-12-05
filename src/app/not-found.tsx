@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Page not found" };
 
 export default function NotFound() {
   return (
-    <main className={styles.standalone}>
+    <main id="main-content" className={styles.standalone} tabIndex={-1}>
       <StatusPage
         code="404"
         title="Page not found"

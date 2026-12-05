@@ -12,6 +12,7 @@ Use this checklist for every story. Test against a local/test database and a thr
 
 - Start with `npm run dev` and exercise each changed acceptance criterion in a browser at desktop width and a narrow mobile width.
 - Check the normal flow plus loading, empty, validation, and API-error states that apply. Verify keyboard navigation, visible focus, and that forms and links work without a mouse.
+- On every changed screen, tab from the start of the page through its controls and links; confirm the skip link reaches the main content, focus follows the visual reading order, and no control is skipped.
 - Confirm the browser console has no new errors and the UI reflects the API result.
 
 ## iPhone app

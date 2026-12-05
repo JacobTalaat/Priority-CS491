@@ -81,6 +81,14 @@ Real values live only in `.env` on each laptop and in the server's own environme
   ```
 
 - `AI_TIMEOUT_MS` — optional per-request timeout in milliseconds, defaults to `60000`. Keep it below the hosting platform's request time limit.
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — Supabase project URL and browser-safe publishable key used for sign-in and account sessions.
+- `SUPABASE_SECRET_KEY` — server-only Supabase key used to delete an account's Auth record. Never expose it with a `NEXT_PUBLIC_` prefix.
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` — generate together with `npx web-push generate-vapid-keys`; configure these to enable web push.
+- `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, and `APNS_BUNDLE_ID` — optional as a set; configure them to enable iPhone push. `APNS_ENVIRONMENT` is optional and defaults to `sandbox`.
+- `CRON_SECRET` — shared secret for the scheduled sync and nightly notification endpoints. Keep it private and configure it on the app and scheduler.
+- `SYNC_ALERT_WEBHOOK_URL` — optional Discord webhook for daily sync failure alerts.
+
+`.env.example` documents every variable, which ones are optional, and how to generate keys. Do not commit `.env` or real credentials.
 
 ## Check that it works
 
@@ -91,6 +99,17 @@ curl http://localhost:3000/api/health
 ```
 
 It returns `{"status":"ok"}` while the database is reachable, and `{"status":"error"}` with HTTP 503 when it is not.
+
+## Deploy
+
+The repository does not lock the app to a hosting provider. Deploy it to a Node.js host that supports Next.js, and provide PostgreSQL and a Supabase Auth project:
+
+1. Configure the production environment using `.env.example`. Use a production database and separate credentials from local development; never put server-only keys in `NEXT_PUBLIC_` variables.
+2. Before serving the new release, apply checked-in migrations with `npx prisma migrate deploy`. Do not use the development command `npm run db:migrate` against production.
+3. Build and start the app with `npm run build` and `npm run start`, or use the host's supported Next.js deployment flow.
+4. In Supabase, enable email confirmation, keep asymmetric JWT signing keys, and allow the deployed origin plus `/auth/confirm` and `/reset-password` in the redirect URL list. Set `NEXT_PUBLIC_SITE_URL` to that origin.
+5. Configure a scheduler to call `GET /api/jobs/daily-sync` and `GET /api/jobs/nightly` every 15 minutes with `Authorization: Bearer <CRON_SECRET>`. The exact Vercel Cron, crontab, and GitHub Actions examples are in `.env.example`.
+6. Check `GET /api/health` after deployment. It should report a healthy database and `emailConfirmationRequired: true` before real accounts are enabled.
 
 ## Row level security
 
