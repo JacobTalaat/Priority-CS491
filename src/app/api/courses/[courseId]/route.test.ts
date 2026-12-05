@@ -35,6 +35,7 @@ const COURSE_ROW = {
       contacts: "prof@njit.edu; TA ta@njit.edu",
     },
     confirmedAt: new Date("2026-10-11T18:30:00.000Z"),
+    source: null,
   },
   assignments: [
     {
@@ -45,7 +46,7 @@ const COURSE_ROW = {
       pointsPossible: 10,
       htmlUrl: "https://canvas.example.edu/courses/1/assignments/1",
       assignmentGroup: { name: "Homework" },
-      grade: { score: 9.5, gradedAt: new Date("2026-09-12T15:00:00.000Z") },
+      grade: { score: 9.5, gradedAt: new Date("2026-09-12T15:00:00.000Z"), excused: false },
     },
     {
       id: "assignment-2",
@@ -66,7 +67,18 @@ const EXPECTED_SELECT = {
   courseCode: true,
   term: true,
   termEndsAt: true,
-  gradeSetup: { select: { classDetails: true, confirmedAt: true } },
+  gradeSetup: {
+    select: {
+      categories: true,
+      assignmentMappings: true,
+      finalExamWeight: true,
+      cutoffs: true,
+      classDetails: true,
+      unsupportedRules: true,
+      confirmedAt: true,
+      source: true,
+    },
+  },
   assignments: {
     select: {
       id: true,
@@ -76,7 +88,7 @@ const EXPECTED_SELECT = {
       pointsPossible: true,
       htmlUrl: true,
       assignmentGroup: { select: { name: true } },
-      grade: { select: { score: true, gradedAt: true } },
+      grade: { select: { score: true, gradedAt: true, excused: true } },
     },
     orderBy: [{ dueAt: { sort: "asc", nulls: "last" } }, { title: "asc" }, { id: "asc" }],
   },
@@ -111,7 +123,7 @@ describe("GET /api/courses/[courseId]", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       course: {
         id: "course-1",
         name: "Algorithms",
@@ -127,6 +139,11 @@ describe("GET /api/courses/[courseId]", () => {
         latePolicy: "10% off per day, max 3 days",
         contacts: "prof@njit.edu; TA ta@njit.edu",
         confirmedAt: "2026-10-11T18:30:00.000Z",
+      },
+      grade: {
+        setupConfirmed: true,
+        engine: "points",
+        grade: { status: "calculated", percentage: 95 },
       },
       assignments: [
         {

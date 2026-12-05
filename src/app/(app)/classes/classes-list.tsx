@@ -13,7 +13,7 @@ import type { ImportedCoursesResponse } from "@/lib/canvas-client";
 import { formatPercent } from "@/lib/class-page";
 import { useShowGrades } from "@/lib/grades-visibility";
 import { getCourseGrade } from "@/lib/course-client";
-import type { CourseGradeResponse } from "@/lib/course-client";
+import type { CourseGradeSummary } from "@/lib/course-grade-data";
 import type { ApiResult } from "@/lib/api-client";
 import { logEvent } from "@/lib/usage";
 import styles from "./classes.module.css";
@@ -39,7 +39,7 @@ type CardGrade =
   | { status: "unsupported" }
   | { status: "unavailable" };
 
-function cardGradeFromResponse(grade: CourseGradeResponse): CardGrade {
+function cardGradeFromResponse(grade: CourseGradeSummary): CardGrade {
   if (grade.grade.status === "calculated") {
     return {
       status: "calculated",
@@ -84,6 +84,17 @@ async function loadCoursesAndGrades({ setState, setGrades }: LoadTargets): Promi
     return;
   }
   setGrades({});
+  if (result.data.courses.every((course) => course.grade !== undefined)) {
+    setGrades(
+      Object.fromEntries(
+        result.data.courses.map((course) => [
+          course.id,
+          course.grade ? cardGradeFromResponse(course.grade) : { status: "unavailable" as const },
+        ]),
+      ),
+    );
+    return;
+  }
   // One request per class, settled together: a failing request only marks its
   // own card as unavailable rather than losing the whole list's grades.
   const entries = await Promise.all(

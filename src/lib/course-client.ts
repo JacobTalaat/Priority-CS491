@@ -2,10 +2,7 @@ import type { LetterTier } from "./letter-grade";
 import { apiRequest } from "./api-client";
 import { getToken } from "./session";
 import type { FinalExamResult } from "./final-exam-solver";
-import type { RemainingWorkResult } from "./remaining-work-solver";
-import type { CategoryBreakdown } from "./grade-engine";
-import type { AssignmentShare } from "./grade-share";
-import type { WeightedGradeResult } from "./weighted-grade";
+import type { CourseGradeData } from "./course-grade-data";
 
 // GET /api/courses/[courseId]
 export type CourseDetailsResponse = {
@@ -25,6 +22,7 @@ export type CourseDetailsResponse = {
     contacts: string | null;
     confirmedAt: string | null;
   };
+  grade?: CourseGradeData;
   assignments: {
     id: string;
     title: string;
@@ -38,32 +36,7 @@ export type CourseDetailsResponse = {
 };
 
 // GET /api/courses/[courseId]/grade
-export type CourseGradeResponse = {
-  setupConfirmed: boolean;
-  setupSource: "student" | "canvas" | "syllabus" | null;
-  engine: "weighted" | "points";
-  letter: string | null;
-  grade: WeightedGradeResult;
-  // Weighted classes only: the average grade in context. earned is what's
-  // earned out of the whole course (work not graded yet at 0), graded the share
-  // of the course graded so far (0-100), best the grade if everything left gets
-  // full marks.
-  progress?: {
-    earned: number;
-    graded: number;
-    best: number;
-    bestLetter: string | null;
-    bestLetterTier?: LetterTier | null;
-  } | null;
-  // Where letter sits in the class's scale, for its color. Missing on older servers.
-  letterTier?: LetterTier | null;
-  breakdown: CategoryBreakdown[];
-  finalExam: FinalExamResult;
-  // The average needed on everything still ungraded for each letter. See
-  // RemainingWorkResult for the shapes.
-  remainingWork: RemainingWorkResult;
-  shares: AssignmentShare[];
-};
+export type CourseGradeResponse = CourseGradeData;
 
 export function getCourseDetails(courseId: string) {
   return apiRequest<CourseDetailsResponse>(`/api/courses/${encodeURIComponent(courseId)}`, {
