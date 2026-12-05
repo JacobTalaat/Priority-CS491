@@ -108,6 +108,20 @@ Confirmation and reset links point at the address the browser is on unless `NEXT
 
 No password material is stored by the app itself; the Prisma `User` row is linked to the Supabase Auth account through its `authUserId` column and holds the encrypted Canvas token and calendar feed.
 
+## Showcase account
+
+The website and iPhone app use the same sign-in and API account. To prepare a demo account:
+
+1. Create a dedicated account through the normal sign-up flow and confirm its email.
+2. Sign into Priority once so the API creates its `User` row.
+3. Point `.env` at the intended demo database, set `SHOWCASE_ACCOUNT_EMAIL` to that account's email, and run:
+
+   ```bash
+   npm run db:seed:showcase
+   ```
+
+The script adds synthetic courses, assignments, grades, grade setups, and upcoming ungraded work. It refuses to seed an account that already has non-showcase courses and only modifies data attached to its `priority-showcase:` courses. Re-running it refreshes the sample grades and clears done/skipped state for those synthetic assignments. It does not create an authentication account or set a password; use the same normal sign-in on the website and iPhone app. Never run this against a real student's account or production data.
+
 Two Supabase dashboard settings are required before real accounts exist. **Confirm email must be enabled** on the email provider (Authentication section): with it off, anyone can sign up with somebody else's address and receive a session without proving they can read that mailbox. And the project should keep **asymmetric JWT signing keys**, so tokens are verified locally instead of by a call per request.
 
 After a password reset, the app signs out `scope: "others"`: Supabase revokes the other devices' refresh tokens, so they cannot get a new access token — but any access token already issued keeps working until it expires (about an hour). If that sign-out cannot be carried out, the reset still counts as done and the app tells the student their other devices may still have their old session.
@@ -148,6 +162,7 @@ Use the shared [cross-platform test plan](docs/test-plan.md) for API, website, a
 - `npm run typecheck` — type-check the project with TypeScript
 - `npm test` — run the test suite with Vitest
 - `npm run db:migrate` — create and apply Prisma migrations
+- `npm run db:seed:showcase` — seed synthetic data into a dedicated, already-created demo account
 
 ## Team process
 
